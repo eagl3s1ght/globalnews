@@ -1,0 +1,32 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "globalnews",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-05-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "triggers": {
+    "crons": ["0 */2 * * *"]
+  },
+  "routes": [
+    { "pattern": "globalnews.antonolsson.se", "custom_domain": true }
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "globalnews-db",
+      "database_id": "dd6089d3-19af-4e46-b9b8-e9a796dcd333",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "APP_VERSION": "3.0.0",
+    "SITE_NAME": "GlobalNews"
+  },
+  "observability": {
+    "enabled": true
+  }
+}

@@ -1,0 +1,5 @@
+# Optional: Enables Gemini AI summaries, emotion classification & time-focus tagging
+GEMINI_API_KEY=
+
+# Admin passcode for the gated /admin newsroom (set via `wrangler secret put ADMIN_PASSCODE` in prod)
+ADMIN_PASSCODE=changeme-local-admin

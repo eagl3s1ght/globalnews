@@ -1,0 +1,51 @@
+name: Build & Deploy GlobalNews
+
+# Security: only run on trusted pushes to main or manual dispatch
+# (never on untrusted fork pull_requests when using a self-hosted runner)
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: globalnews-deploy
+  cancel-in-progress: true
+
+jobs:
+  build-and-deploy:
+    runs-on: [self-hosted, docker]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build Worker & Client
+        run: npm run build
+
+      - name: Deploy to Cloudflare Workers & D1
+        if: ${{ env.HAS_CF_TOKEN == 'true' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 06c57eeb05800f5d3057826e8db06665
+        run: |
+          npx wrangler d1 migrations apply globalnews-db --remote --force
+          npx wrangler deploy
+        continue-on-error: false
+
+      - name: Remind if Cloudflare secret not yet configured
+        if: ${{ env.HAS_CF_TOKEN != 'true' }}
+        run: |
+          echo "Build succeeded! Add CLOUDFLARE_API_TOKEN in GitHub repo Settings -> Secrets -> Actions to enable automatic Cloudflare deploys."
+    env:
+      HAS_CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}

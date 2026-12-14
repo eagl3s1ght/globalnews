@@ -1,0 +1,19 @@
+services:
+  github-runner:
+    image: myoung34/github-runner:latest
+    container_name: globalnews-gh-runner
+    restart: unless-stopped
+    environment:
+      REPO_URL: https://github.com/eagl3s1ght/globalnews
+      RUNNER_NAME: whitebox-docker-runner
+      RUNNER_WORKDIR: /tmp/runner/work
+      RUNNER_SCOPE: repo
+      LABELS: docker,whitebox
+      RUNNER_TOKEN: ${RUNNER_TOKEN}
+      EPHEMERAL: "false"
+      DISABLE_AUTO_UPDATE: "false"
+    volumes:
+      - runner_work:/tmp/runner/work
+
+volumes:
+  runner_work:

@@ -34,6 +34,8 @@ export interface NewsArticle {
   emotion: Emotion;
   category: CategoryId;
   source: string;
+  sourceDomain: string;
+  tags: string[];
   url: string;
   imageUrl?: string | null;
   publishedAt: string;
@@ -47,6 +49,37 @@ export interface NewsArticle {
   reactions: Reaction[];
   commentsCount: number;
   aiEnriched: boolean;
+}
+
+export interface SourcePeriodStat {
+  count: number;
+  totalAllSources: number;
+  percentage: number;
+}
+
+export interface SourceSummary {
+  domain: string;
+  displayName: string;
+  totalArticles: number;
+  percentageOfAll: number;
+  day: SourcePeriodStat;
+  month: SourcePeriodStat;
+  year: SourcePeriodStat;
+  emotions: Record<Emotion, number>;
+  emotionPercentages: Record<Emotion, number>;
+  dominantEmotion: Emotion;
+  editorialVerdict: string;
+  latestPublishedAt: string | null;
+}
+
+export interface SourceBreakdown extends SourceSummary {
+  globalEmotionBaseline: Record<Emotion, number>;
+  byTimeFocus: { timeFocus: TimeFocus; count: number; percentage: number }[];
+  byCategory: { category: CategoryId; count: number; percentage: number }[];
+  bySilo: { code: string; name: string; flag: string; count: number; percentage: number }[];
+  topTags: { tag: string; count: number; percentage: number }[];
+  dailyTrend: { date: string; total: number; joy: number; fear: number; hate: number }[];
+  recentArticles: NewsArticle[];
 }
 
 export interface Tip {

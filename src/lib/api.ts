@@ -5,6 +5,8 @@ import type {
   PulseStats,
   Reaction,
   Silo,
+  SourceBreakdown,
+  SourceSummary,
   Tip,
 } from '../../shared/types';
 
@@ -80,6 +82,15 @@ export const api = {
 
   getStats: () => request<PulseStats>('/api/stats'),
 
+  getSources: () =>
+    request<{
+      sources: SourceSummary[];
+      totals: { all: number; day: number; month: number; year: number };
+    }>('/api/sources'),
+
+  getSourceBreakdown: (domain: string) =>
+    request<SourceBreakdown>(`/api/sources/${encodeURIComponent(domain)}`),
+
   getTips: () => request<{ tips: Tip[] }>('/api/tips'),
 
   submitTip: (tip: {
@@ -119,6 +130,12 @@ export const api = {
 
   adminSync: (passcode: string) =>
     request<{ ok: boolean; fetched: number; inserted: number; aiEnriched: number }>('/api/admin/sync', {
+      method: 'POST',
+      headers: { 'X-Admin-Passcode': passcode },
+    }),
+
+  adminReclassify: (passcode: string) =>
+    request<{ ok: boolean; processed: number; updated: number }>('/api/admin/reclassify', {
       method: 'POST',
       headers: { 'X-Admin-Passcode': passcode },
     }),

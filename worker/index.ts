@@ -9,13 +9,15 @@ import type {
   PulseStats,
   Reaction,
   Silo,
+  SourceBreakdown,
+  SourceSummary,
   SourceType,
   TimeFocus,
   Tip,
 } from '../shared/types';
 import { REACTION_EMOJIS } from '../shared/types';
 import type { Env } from './env';
-import { syncNewsFeeds } from './rss';
+import { classifyArticle, normalizeSourceDomain, reclassifyAllArticles, syncNewsFeeds } from './rss';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -28,6 +30,8 @@ interface ArticleRow {
   emotion: Emotion;
   category: CategoryId;
   source: string;
+  source_domain?: string;
+  tags_json?: string;
   url: string;
   image_url: string | null;
   published_at: string;
@@ -77,6 +81,15 @@ async function hydrateArticles(db: D1Database, rows: ArticleRow[]): Promise<News
     emotion: row.emotion,
     category: row.category,
     source: row.source,
+    sourceDomain: row.source_domain || normalizeSourceDomain(row.url, row.source),
+    tags: (() => {
+      try {
+        const parsed = JSON.parse(row.tags_json || '[]');
+        return Array.isArray(parsed) ? parsed : [];
+      } catch {
+        return [];
+      }
+    })(),
     url: row.url,
     imageUrl: row.image_url,
     publishedAt: row.published_at,
@@ -364,6 +377,292 @@ app.get('/api/stats', async (c) => {
   return c.json(stats);
 });
 
+// 7b. Source Critical Overview & Breakdown
+function roundPct(part: number, total: number): number {
+  if (!total || total <= 0) return 0;
+  return Math.round((part / total) * 1000) / 10;
+}
+
+function buildEditorialVerdict(pcts: Record<Emotion, number>): string {
+  if (pcts.fear >= 55) {
+    return 'Fear-heavy reporting — heavily weighted toward crisis, risk, and warning coverage.';
+  }
+  if (pcts.hate >= 55) {
+    return 'Conflict-heavy reporting — predominantly disputes, crime, scandal, and outrage.';
+  }
+  if (pcts.joy >= 45) {
+    return 'Progress-leaning reporting — higher share of breakthroughs, culture, and positive developments.';
+  }
+  if (pcts.fear + pcts.hate >= 82) {
+    return 'Alarm & conflict dominant — minimal positive or progress-oriented coverage.';
+  }
+  if (pcts.hate > pcts.fear && pcts.hate >= 40) {
+    return 'Conflict-leaning — leans toward adversarial politics, disputes, and hard crime.';
+  }
+  if (pcts.fear > pcts.hate && pcts.fear >= 40) {
+    return 'Risk-leaning — leans toward alerts, economic/climate warnings, and uncertainty.';
+  }
+  return 'Balanced emotional profile across progress, risk, and conflict.';
+}
+
+app.get('/api/sources', async (c) => {
+  const now = new Date();
+  const todayPrefix = now.toISOString().slice(0, 10); // YYYY-MM-DD
+  const monthPrefix = now.toISOString().slice(0, 7);  // YYYY-MM
+  const yearPrefix = now.toISOString().slice(0, 4);   // YYYY
+
+  const [periodTotals, sourceRows] = await Promise.all([
+    c.env.DB.prepare(
+      `SELECT
+         COUNT(*) as total_all,
+         SUM(CASE WHEN substr(published_at, 1, 10) = ? THEN 1 ELSE 0 END) as total_day,
+         SUM(CASE WHEN substr(published_at, 1, 7) = ? THEN 1 ELSE 0 END) as total_month,
+         SUM(CASE WHEN substr(published_at, 1, 4) = ? THEN 1 ELSE 0 END) as total_year
+       FROM articles WHERE hidden = 0`
+    )
+      .bind(todayPrefix, monthPrefix, yearPrefix)
+      .first<{ total_all: number; total_day: number; total_month: number; total_year: number }>(),
+    c.env.DB.prepare(
+      `SELECT
+         CASE WHEN source_domain != '' THEN source_domain ELSE lower(source) END as domain,
+         MIN(source) as display_name,
+         COUNT(*) as total_count,
+         SUM(CASE WHEN substr(published_at, 1, 10) = ? THEN 1 ELSE 0 END) as day_count,
+         SUM(CASE WHEN substr(published_at, 1, 7) = ? THEN 1 ELSE 0 END) as month_count,
+         SUM(CASE WHEN substr(published_at, 1, 4) = ? THEN 1 ELSE 0 END) as year_count,
+         SUM(CASE WHEN emotion = 'joy' THEN 1 ELSE 0 END) as joy_count,
+         SUM(CASE WHEN emotion = 'fear' THEN 1 ELSE 0 END) as fear_count,
+         SUM(CASE WHEN emotion = 'hate' THEN 1 ELSE 0 END) as hate_count,
+         MAX(published_at) as latest_published_at
+       FROM articles
+       WHERE hidden = 0
+       GROUP BY domain
+       ORDER BY total_count DESC`
+    )
+      .bind(todayPrefix, monthPrefix, yearPrefix)
+      .all<{
+        domain: string;
+        display_name: string;
+        total_count: number;
+        day_count: number;
+        month_count: number;
+        year_count: number;
+        joy_count: number;
+        fear_count: number;
+        hate_count: number;
+        latest_published_at: string | null;
+      }>(),
+  ]);
+
+  const totalAll = periodTotals?.total_all ?? 0;
+  const totalDay = periodTotals?.total_day ?? 0;
+  const totalMonth = periodTotals?.total_month ?? 0;
+  const totalYear = periodTotals?.total_year ?? 0;
+
+  const sources: SourceSummary[] = (sourceRows.results || []).map((r) => {
+    const emotions: Record<Emotion, number> = {
+      joy: r.joy_count || 0,
+      fear: r.fear_count || 0,
+      hate: r.hate_count || 0,
+    };
+    const emotionPercentages: Record<Emotion, number> = {
+      joy: roundPct(emotions.joy, r.total_count),
+      fear: roundPct(emotions.fear, r.total_count),
+      hate: roundPct(emotions.hate, r.total_count),
+    };
+    const dominantEmotion: Emotion =
+      emotions.hate >= emotions.fear && emotions.hate >= emotions.joy
+        ? 'hate'
+        : emotions.fear >= emotions.joy
+          ? 'fear'
+          : 'joy';
+
+    return {
+      domain: r.domain,
+      displayName: r.display_name,
+      totalArticles: r.total_count,
+      percentageOfAll: roundPct(r.total_count, totalAll),
+      day: { count: r.day_count || 0, totalAllSources: totalDay, percentage: roundPct(r.day_count || 0, totalDay) },
+      month: { count: r.month_count || 0, totalAllSources: totalMonth, percentage: roundPct(r.month_count || 0, totalMonth) },
+      year: { count: r.year_count || 0, totalAllSources: totalYear, percentage: roundPct(r.year_count || 0, totalYear) },
+      emotions,
+      emotionPercentages,
+      dominantEmotion,
+      editorialVerdict: buildEditorialVerdict(emotionPercentages),
+      latestPublishedAt: r.latest_published_at,
+    };
+  });
+
+  return c.json({
+    sources,
+    totals: { all: totalAll, day: totalDay, month: totalMonth, year: totalYear },
+  });
+});
+
+app.get('/api/sources/:domain', async (c) => {
+  const domain = decodeURIComponent(c.req.param('domain')).toLowerCase().trim();
+  const now = new Date();
+  const todayPrefix = now.toISOString().slice(0, 10);
+  const monthPrefix = now.toISOString().slice(0, 7);
+  const yearPrefix = now.toISOString().slice(0, 4);
+
+  const [periodTotals, globalMoodRows, sourceArticlesRes, silosRes] = await Promise.all([
+    c.env.DB.prepare(
+      `SELECT
+         COUNT(*) as total_all,
+         SUM(CASE WHEN substr(published_at, 1, 10) = ? THEN 1 ELSE 0 END) as total_day,
+         SUM(CASE WHEN substr(published_at, 1, 7) = ? THEN 1 ELSE 0 END) as total_month,
+         SUM(CASE WHEN substr(published_at, 1, 4) = ? THEN 1 ELSE 0 END) as total_year
+       FROM articles WHERE hidden = 0`
+    )
+      .bind(todayPrefix, monthPrefix, yearPrefix)
+      .first<{ total_all: number; total_day: number; total_month: number; total_year: number }>(),
+    c.env.DB.prepare(
+      `SELECT emotion, COUNT(*) as cnt FROM articles WHERE hidden = 0 GROUP BY emotion`
+    ).all<{ emotion: Emotion; cnt: number }>(),
+    c.env.DB.prepare(
+      `SELECT * FROM articles
+       WHERE hidden = 0 AND (source_domain = ? OR lower(source) = ?)
+       ORDER BY published_at DESC`
+    )
+      .bind(domain, domain)
+      .all<ArticleRow>(),
+    c.env.DB.prepare(`SELECT code, name, flag FROM silos`).all<{ code: string; name: string; flag: string }>(),
+  ]);
+
+  const rows = sourceArticlesRes.results || [];
+  if (rows.length === 0) {
+    return c.json({ error: 'Source not found' }, 404);
+  }
+
+  const totalAll = periodTotals?.total_all ?? 0;
+  const totalDay = periodTotals?.total_day ?? 0;
+  const totalMonth = periodTotals?.total_month ?? 0;
+  const totalYear = periodTotals?.total_year ?? 0;
+
+  const globalMoodCounts: Record<Emotion, number> = { joy: 0, fear: 0, hate: 0 };
+  for (const g of globalMoodRows.results || []) {
+    globalMoodCounts[g.emotion] = g.cnt;
+  }
+  const globalEmotionBaseline: Record<Emotion, number> = {
+    joy: roundPct(globalMoodCounts.joy, totalAll),
+    fear: roundPct(globalMoodCounts.fear, totalAll),
+    hate: roundPct(globalMoodCounts.hate, totalAll),
+  };
+
+  const emotions: Record<Emotion, number> = { joy: 0, fear: 0, hate: 0 };
+  const timeCounts: Record<TimeFocus, number> = { now: 0, future: 0, past: 0 };
+  const catCounts = new Map<CategoryId, number>();
+  const siloCounts = new Map<string, number>();
+  const tagCounts = new Map<string, number>();
+  const trendMap = new Map<string, { date: string; total: number; joy: number; fear: number; hate: number }>();
+
+  let dayCount = 0;
+  let monthCount = 0;
+  let yearCount = 0;
+
+  for (const r of rows) {
+    const pub = r.published_at || '';
+    const dayKey = pub.slice(0, 10);
+    if (dayKey === todayPrefix) dayCount++;
+    if (pub.slice(0, 7) === monthPrefix) monthCount++;
+    if (pub.slice(0, 4) === yearPrefix) yearCount++;
+
+    emotions[r.emotion] = (emotions[r.emotion] || 0) + 1;
+    timeCounts[r.time_focus] = (timeCounts[r.time_focus] || 0) + 1;
+    catCounts.set(r.category, (catCounts.get(r.category) || 0) + 1);
+    siloCounts.set(r.silo, (siloCounts.get(r.silo) || 0) + 1);
+
+    let parsedTags: string[] = [];
+    try {
+      const p = JSON.parse(r.tags_json || '[]');
+      if (Array.isArray(p)) parsedTags = p;
+    } catch {
+      parsedTags = [];
+    }
+    for (const tag of parsedTags) {
+      tagCounts.set(tag, (tagCounts.get(tag) || 0) + 1);
+    }
+
+    if (dayKey.length === 10) {
+      const existing = trendMap.get(dayKey) || { date: dayKey, total: 0, joy: 0, fear: 0, hate: 0 };
+      existing.total += 1;
+      existing[r.emotion] += 1;
+      trendMap.set(dayKey, existing);
+    }
+  }
+
+  const totalSource = rows.length;
+  const emotionPercentages: Record<Emotion, number> = {
+    joy: roundPct(emotions.joy, totalSource),
+    fear: roundPct(emotions.fear, totalSource),
+    hate: roundPct(emotions.hate, totalSource),
+  };
+  const dominantEmotion: Emotion =
+    emotions.hate >= emotions.fear && emotions.hate >= emotions.joy
+      ? 'hate'
+      : emotions.fear >= emotions.joy
+        ? 'fear'
+        : 'joy';
+
+  const siloMeta = new Map((silosRes.results || []).map((s) => [s.code, s]));
+  const recentArticles = await hydrateArticles(c.env.DB, rows.slice(0, 18));
+
+  const breakdown: SourceBreakdown = {
+    domain,
+    displayName: rows[0].source,
+    totalArticles: totalSource,
+    percentageOfAll: roundPct(totalSource, totalAll),
+    day: { count: dayCount, totalAllSources: totalDay, percentage: roundPct(dayCount, totalDay) },
+    month: { count: monthCount, totalAllSources: totalMonth, percentage: roundPct(monthCount, totalMonth) },
+    year: { count: yearCount, totalAllSources: totalYear, percentage: roundPct(yearCount, totalYear) },
+    emotions,
+    emotionPercentages,
+    dominantEmotion,
+    editorialVerdict: buildEditorialVerdict(emotionPercentages),
+    latestPublishedAt: rows[0].published_at || null,
+    globalEmotionBaseline,
+    byTimeFocus: (['now', 'future', 'past'] as TimeFocus[]).map((tf) => ({
+      timeFocus: tf,
+      count: timeCounts[tf] || 0,
+      percentage: roundPct(timeCounts[tf] || 0, totalSource),
+    })),
+    byCategory: [...catCounts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .map(([category, count]) => ({
+        category,
+        count,
+        percentage: roundPct(count, totalSource),
+      })),
+    bySilo: [...siloCounts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .map(([code, count]) => {
+        const meta = siloMeta.get(code);
+        return {
+          code,
+          name: meta?.name || code.toUpperCase(),
+          flag: meta?.flag || '🌐',
+          count,
+          percentage: roundPct(count, totalSource),
+        };
+      }),
+    topTags: [...tagCounts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 16)
+      .map(([tag, count]) => ({
+        tag,
+        count,
+        percentage: roundPct(count, totalSource),
+      })),
+    dailyTrend: [...trendMap.values()]
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .slice(-14),
+    recentArticles,
+  };
+
+  return c.json(breakdown);
+});
+
 // 8. Citizen Tips (public)
 app.get('/api/tips', async (c) => {
   const rows = await c.env.DB.prepare(
@@ -573,6 +872,13 @@ app.post('/api/admin/sync', async (c) => {
   return c.json({ ok: true, ...result });
 });
 
+app.post('/api/admin/reclassify', async (c) => {
+  const auth = requireAdmin(c);
+  if (!auth.ok) return c.json({ error: auth.error }, auth.status);
+  const result = await reclassifyAllArticles(c.env);
+  return c.json({ ok: true, ...result });
+});
+
 app.get('/api/admin/sync-runs', async (c) => {
   const auth = requireAdmin(c);
   if (!auth.ok) return c.json({ error: auth.error }, auth.status);
@@ -601,23 +907,34 @@ app.post('/api/admin/articles', async (c) => {
   }
   const id = crypto.randomUUID();
   const publishedAt = body.publishedAt || new Date().toISOString();
+  const sourceName = (body.source || 'GlobalNews Desk').trim();
+  const classified = classifyArticle({
+    title: body.title.trim(),
+    summary: body.summary.trim(),
+    url: body.url.trim(),
+    source: sourceName,
+    feedSilo: body.silo || 'global',
+    defaultCategory: body.category || 'general',
+  });
   await c.env.DB.prepare(
-    `INSERT INTO articles (id, title, summary, emotion, category, source, url, image_url, published_at, time_focus, source_type, silo, pinned, hidden, hotness)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 80)`
+    `INSERT INTO articles (id, title, summary, emotion, category, source, source_domain, tags_json, url, image_url, published_at, time_focus, source_type, silo, pinned, hidden, hotness)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 80)`
   )
     .bind(
       id,
       body.title.trim(),
       body.summary.trim(),
-      body.emotion || 'fear',
-      body.category || 'general',
-      (body.source || 'GlobalNews Desk').trim(),
+      body.emotion || classified.emotion,
+      body.category || classified.category,
+      sourceName,
+      classified.sourceDomain,
+      JSON.stringify(classified.tags),
       body.url.trim(),
       body.imageUrl || null,
       publishedAt,
-      body.timeFocus || 'now',
+      body.timeFocus || classified.timeFocus,
       body.sourceType || 'mainstream',
-      body.silo || 'global',
+      body.silo || classified.silo,
       body.pinned ? 1 : 0,
       body.hidden ? 1 : 0
     )
@@ -712,21 +1029,31 @@ app.post('/api/admin/tips/:id/promote', async (c) => {
 
   const articleId = crypto.randomUUID();
   const summary = tip.note || `Citizen dispatch submitted by ${tip.author_name}.`;
+  const classified = classifyArticle({
+    title: tip.title,
+    summary,
+    url: tip.url,
+    source: `Citizen: ${tip.author_name}`,
+    feedSilo: tip.silo,
+    defaultCategory: tip.category,
+  });
   await c.env.DB.prepare(
-    `INSERT OR IGNORE INTO articles (id, title, summary, emotion, category, source, url, published_at, time_focus, source_type, silo, hotness)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'citizen', ?, 75)`
+    `INSERT OR IGNORE INTO articles (id, title, summary, emotion, category, source, source_domain, tags_json, url, published_at, time_focus, source_type, silo, hotness)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'citizen', ?, 75)`
   )
     .bind(
       articleId,
       tip.title,
       summary,
-      tip.emotion,
-      tip.category,
+      tip.emotion || classified.emotion,
+      tip.category || classified.category,
       `Citizen: ${tip.author_name}`,
+      classified.sourceDomain,
+      JSON.stringify(classified.tags),
       tip.url,
       new Date().toISOString(),
-      tip.time_focus,
-      tip.silo
+      tip.time_focus || classified.timeFocus,
+      tip.silo || classified.silo
     )
     .run();
 

@@ -5,6 +5,7 @@ import {
   Layers,
   Menu,
   Newspaper,
+  Scale,
   Search,
   Send,
   Sliders,
@@ -12,11 +13,12 @@ import {
 } from 'lucide-react';
 import type { ThemeType } from '../../shared/types';
 
-export type ViewId = 'feed' | 'silos' | 'swipe' | 'feeds' | 'pulse' | 'tips' | 'admin';
+export type ViewId = 'feed' | 'silos' | 'sources' | 'swipe' | 'feeds' | 'pulse' | 'tips' | 'admin';
 
 const NAV_ITEMS: { id: ViewId; label: string; icon: typeof Newspaper }[] = [
   { id: 'feed', label: 'Feed', icon: Newspaper },
   { id: 'silos', label: 'Silos', icon: Globe2 },
+  { id: 'sources', label: 'Sources', icon: Scale },
   { id: 'swipe', label: 'Swipe', icon: Layers },
   { id: 'feeds', label: 'Custom', icon: Sliders },
   { id: 'pulse', label: 'Pulse', icon: BarChart3 },

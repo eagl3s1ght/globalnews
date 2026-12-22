@@ -8,25 +8,32 @@ import { Header, type ViewId } from './components/Header';
 import { NewsCard } from './components/NewsCard';
 import { ArticleDetailModal } from './components/ArticleDetailModal';
 import { SiloDirectory } from './components/SiloDirectory';
+import { SourcesView } from './components/SourcesView';
 import { SwipeDeck } from './components/SwipeDeck';
 import { CustomFeedsView } from './components/CustomFeedsView';
 import { PulseStatsView } from './components/PulseStatsView';
 import { TipStudioView } from './components/TipStudioView';
 import { AdminNewsroom } from './components/AdminNewsroom';
 
-function getInitialView(): ViewId {
+function parseRoute(): { view: ViewId; sourceDomain: string | null } {
   const path = window.location.pathname.replace(/^\/+|\/+$/g, '');
-  if (path === 'silos') return 'silos';
-  if (path === 'swipe') return 'swipe';
-  if (path === 'feeds') return 'feeds';
-  if (path === 'pulse') return 'pulse';
-  if (path === 'tips') return 'tips';
-  if (path === 'admin') return 'admin';
-  return 'feed';
+  if (path === 'silos') return { view: 'silos', sourceDomain: null };
+  if (path === 'sources') return { view: 'sources', sourceDomain: null };
+  if (path.startsWith('sources/')) {
+    return { view: 'sources', sourceDomain: decodeURIComponent(path.slice('sources/'.length)) };
+  }
+  if (path === 'swipe') return { view: 'swipe', sourceDomain: null };
+  if (path === 'feeds') return { view: 'feeds', sourceDomain: null };
+  if (path === 'pulse') return { view: 'pulse', sourceDomain: null };
+  if (path === 'tips') return { view: 'tips', sourceDomain: null };
+  if (path === 'admin') return { view: 'admin', sourceDomain: null };
+  return { view: 'feed', sourceDomain: null };
 }
 
 export function App() {
-  const [view, setView] = useState<ViewId>(getInitialView);
+  const initialRoute = parseRoute();
+  const [view, setView] = useState<ViewId>(initialRoute.view);
+  const [selectedSourceDomain, setSelectedSourceDomain] = useState<string | null>(initialRoute.sourceDomain);
   const [theme, setTheme] = useState<ThemeType>(() => {
     const saved = localStorage.getItem('gn_theme') as ThemeType | null;
     return saved && ['millennial', 'zoomer', 'boomer'].includes(saved) ? saved : 'millennial';
@@ -62,9 +69,15 @@ export function App() {
     localStorage.setItem('gn_theme', theme);
   }, [theme]);
 
-  const navigate = (next: ViewId) => {
+  const navigate = (next: ViewId, sourceDomain: string | null = null) => {
     setView(next);
-    const targetPath = next === 'feed' ? '/' : `/${next}`;
+    setSelectedSourceDomain(next === 'sources' ? sourceDomain : null);
+    const targetPath =
+      next === 'feed'
+        ? '/'
+        : next === 'sources' && sourceDomain
+          ? `/sources/${encodeURIComponent(sourceDomain)}`
+          : `/${next}`;
     if (window.location.pathname !== targetPath) {
       window.history.pushState({}, '', targetPath);
     }
@@ -72,7 +85,11 @@ export function App() {
   };
 
   useEffect(() => {
-    const onPop = () => setView(getInitialView());
+    const onPop = () => {
+      const r = parseRoute();
+      setView(r.view);
+      setSelectedSourceDomain(r.sourceDomain);
+    };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
@@ -361,6 +378,7 @@ export function App() {
                     article={article}
                     silo={silos.find((s) => s.code === article.silo)}
                     onSelect={setSelectedArticle}
+                    onSelectSource={(domain) => navigate('sources', domain)}
                   />
                 ))}
               </div>
@@ -377,6 +395,15 @@ export function App() {
               setActiveSilo(code);
               navigate('feed');
             }}
+          />
+        )}
+
+        {view === 'sources' && (
+          <SourcesView
+            selectedDomain={selectedSourceDomain}
+            silos={silos}
+            onSelectDomain={(domain) => navigate('sources', domain)}
+            onSelectArticle={setSelectedArticle}
           />
         )}
 
@@ -439,6 +466,7 @@ export function App() {
           initialArticle={selectedArticle}
           silos={silos}
           onClose={() => setSelectedArticle(null)}
+          onSelectSource={(domain) => navigate('sources', domain)}
           onArticleUpdated={(updated) => {
             setArticles((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
           }}

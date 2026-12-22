@@ -44,6 +44,7 @@ export function AdminNewsroom({
     }>
   >([]);
   const [syncing, setSyncing] = useState(false);
+  const [reclassifying, setReclassifying] = useState(false);
   const [syncResult, setSyncResult] = useState<string | null>(null);
 
   // Manual article form
@@ -102,6 +103,21 @@ export function AdminNewsroom({
       setSyncResult(err instanceof Error ? err.message : 'Sync failed');
     } finally {
       setSyncing(false);
+    }
+  };
+
+  const handleReclassify = async () => {
+    setReclassifying(true);
+    setSyncResult(null);
+    try {
+      const res = await api.adminReclassify(passcode);
+      setSyncResult(`Reclassified ${res.processed} articles (${res.updated} updated with improved silo/emotion/tags).`);
+      await loadAll(passcode);
+      onDataChanged();
+    } catch (err) {
+      setSyncResult(err instanceof Error ? err.message : 'Reclassify failed');
+    } finally {
+      setReclassifying(false);
     }
   };
 
@@ -174,6 +190,13 @@ export function AdminNewsroom({
           >
             <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
             {syncing ? 'Syncing Wires...' : 'Sync RSS Now'}
+          </button>
+          <button
+            onClick={handleReclassify}
+            disabled={reclassifying}
+            className="gn-card inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold disabled:opacity-50 cursor-pointer"
+          >
+            {reclassifying ? 'Reclassifying...' : 'Reclassify All'}
           </button>
           <button
             onClick={() => {

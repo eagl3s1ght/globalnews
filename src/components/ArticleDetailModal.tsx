@@ -12,12 +12,14 @@ export function ArticleDetailModal({
   silos,
   onClose,
   onArticleUpdated,
+  onSelectSource,
 }: {
   articleId: string;
   initialArticle?: NewsArticle;
   silos: Silo[];
   onClose: () => void;
   onArticleUpdated?: (article: NewsArticle) => void;
+  onSelectSource?: (domain: string) => void;
 }) {
   const [article, setArticle] = useState<NewsArticle | null>(initialArticle || null);
   const [comments, setComments] = useState<ArticleComment[]>([]);
@@ -109,7 +111,21 @@ export function ArticleDetailModal({
               </span>
             )}
             <span>·</span>
-            <span>{article?.source || 'GlobalNews'}</span>
+            {article && onSelectSource && article.sourceDomain ? (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onSelectSource(article.sourceDomain);
+                }}
+                className="font-semibold hover:underline cursor-pointer"
+                style={{ color: 'var(--accent)' }}
+              >
+                {article.source} ({article.sourceDomain})
+              </button>
+            ) : (
+              <span>{article?.source || 'GlobalNews'}</span>
+            )}
             {article && (
               <>
                 <span>·</span>

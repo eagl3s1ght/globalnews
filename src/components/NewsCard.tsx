@@ -13,10 +13,12 @@ export function NewsCard({
   article,
   silo,
   onSelect,
+  onSelectSource,
 }: {
   article: NewsArticle;
   silo?: Silo;
   onSelect: (article: NewsArticle) => void;
+  onSelectSource?: (domain: string) => void;
 }) {
   const focus = FOCUS_LABELS[article.timeFocus] || FOCUS_LABELS.now;
   const totalReactions = article.reactions.reduce((acc, r) => acc + r.count, 0);
@@ -79,15 +81,45 @@ export function NewsCard({
           {article.summary}
         </p>
 
+        {/* Tags */}
+        {article.tags && article.tags.length > 0 && (
+          <div className="flex flex-wrap gap-1">
+            {article.tags.slice(0, 3).map((tag) => (
+              <span
+                key={tag}
+                className="rounded px-1.5 py-0.5 text-[10px] font-medium gn-muted"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                #{tag}
+              </span>
+            ))}
+          </div>
+        )}
+
         {/* Footer */}
         <div
           className="mt-1 flex items-center justify-between border-t pt-2.5 text-[11px]"
           style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}
         >
           <div className="flex items-center gap-2 min-w-0">
-            <span className="font-semibold truncate max-w-[140px]" style={{ color: 'var(--text)' }}>
-              {article.source}
-            </span>
+            {onSelectSource && article.sourceDomain ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelectSource(article.sourceDomain);
+                }}
+                title={`View critical breakdown for ${article.sourceDomain}`}
+                className="font-semibold truncate max-w-[140px] hover:underline cursor-pointer"
+                style={{ color: 'var(--text)' }}
+              >
+                {article.source}
+              </button>
+            ) : (
+              <span className="font-semibold truncate max-w-[140px]" style={{ color: 'var(--text)' }}>
+                {article.source}
+              </span>
+            )}
             <span className="inline-flex items-center gap-1 shrink-0">
               <Clock className="h-3 w-3" />
               {formatRelativeTime(article.publishedAt)}

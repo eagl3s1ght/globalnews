@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Flame, RefreshCw, Shield, X } from 'lucide-react';
-import type { CategoryId, Emotion, NewsArticle, Silo, SourceType, ThemeType, TimeFocus } from '../shared/types';
+import type { AuthUser, CategoryId, Emotion, NewsArticle, Silo, SourceType, ThemeType, TimeFocus } from '../shared/types';
 import { CATEGORIES, EMOTION_META } from '../shared/types';
 import { api } from './lib/api';
 import { formatRelativeTime } from './lib/format';
@@ -66,6 +66,10 @@ export function App() {
   const [sort, setSort] = useState<'latest' | 'trending'>('latest');
   const [searchQuery, setSearchQuery] = useState('');
 
+  // Auth
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [googleClientId, setGoogleClientId] = useState<string>('');
+
   // Data
   const [articles, setArticles] = useState<NewsArticle[]>([]);
   const [total, setTotal] = useState(0);
@@ -105,9 +109,29 @@ export function App() {
   }, []);
 
   const loadMetadata = useCallback(async () => {
-    const [siloRes, healthRes] = await Promise.all([api.getSilos(), api.getHealth()]);
+    const [siloRes, healthRes, authRes] = await Promise.all([
+      api.getSilos(),
+      api.getHealth(),
+      api.getAuthMe().catch(() => ({ user: null, googleClientId: '' })),
+    ]);
     setSilos(siloRes.silos);
     setLastSyncAt(healthRes.lastSyncAt);
+    setUser(authRes.user);
+    setGoogleClientId(authRes.googleClientId);
+  }, []);
+
+  const handleGoogleCredential = useCallback(async (credential: string) => {
+    try {
+      const res = await api.loginWithGoogle(credential);
+      setUser(res.user);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Google sign-in failed');
+    }
+  }, []);
+
+  const handleLogout = useCallback(async () => {
+    await api.logout().catch(() => {});
+    setUser(null);
   }, []);
 
   const loadArticles = useCallback(async (append = false, currentOffset = 0) => {
@@ -191,6 +215,10 @@ export function App() {
         onThemeChange={setTheme}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
+        user={user}
+        googleClientId={googleClientId}
+        onGoogleCredential={handleGoogleCredential}
+        onLogout={handleLogout}
       />
 
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 space-y-6">
@@ -504,6 +532,10 @@ export function App() {
         {view === 'admin' && (
           <AdminNewsroom
             silos={silos}
+            user={user}
+            googleClientId={googleClientId}
+            onGoogleCredential={handleGoogleCredential}
+            onLogout={handleLogout}
             onDataChanged={() => {
               loadMetadata();
               loadArticles();

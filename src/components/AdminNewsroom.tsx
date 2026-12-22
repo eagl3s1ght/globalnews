@@ -8,26 +8,34 @@ import {
   Pin,
   Plus,
   RefreshCw,
+  ShieldAlert,
   Trash2,
+  UserPlus,
   X,
 } from 'lucide-react';
-import type { CategoryId, Emotion, NewsArticle, Silo, TimeFocus, Tip } from '../../shared/types';
+import type { AuthUser, CategoryId, Emotion, NewsArticle, Silo, TimeFocus, Tip } from '../../shared/types';
 import { CATEGORIES } from '../../shared/types';
 import { api } from '../lib/api';
 import { formatRelativeTime } from '../lib/format';
 import { EmotionBadge } from './EmotionBadge';
+import { GoogleSignInButton } from './GoogleSignInButton';
 
 export function AdminNewsroom({
   silos,
+  user,
+  googleClientId,
+  onGoogleCredential,
+  onLogout,
   onDataChanged,
 }: {
   silos: Silo[];
+  user: AuthUser | null;
+  googleClientId: string;
+  onGoogleCredential: (credential: string) => void;
+  onLogout: () => void;
   onDataChanged: () => void;
 }) {
-  const [passcode, setPasscode] = useState(() => sessionStorage.getItem('gn_admin_code') || '');
-  const [unlocked, setUnlocked] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
-  const [tab, setTab] = useState<'articles' | 'tips' | 'sync'>('articles');
+  const [tab, setTab] = useState<'articles' | 'tips' | 'sync' | 'access'>('articles');
 
   const [articles, setArticles] = useState<NewsArticle[]>([]);
   const [tips, setTips] = useState<Tip[]>([]);
@@ -43,6 +51,8 @@ export function AdminNewsroom({
       error: string | null;
     }>
   >([]);
+  const [admins, setAdmins] = useState<Array<{ email: string; addedBy: string; locked: boolean }>>([]);
+  const [newAdminEmail, setNewAdminEmail] = useState('');
   const [syncing, setSyncing] = useState(false);
   const [reclassifying, setReclassifying] = useState(false);
   const [syncResult, setSyncResult] = useState<string | null>(null);
@@ -58,46 +68,34 @@ export function AdminNewsroom({
   const [newEmotion, setNewEmotion] = useState<Emotion>('joy');
   const [newFocus, setNewFocus] = useState<TimeFocus>('now');
 
-  const loadAll = async (code: string) => {
-    const [aRes, tRes, rRes] = await Promise.all([
-      api.adminGetArticles(code),
-      api.adminGetTips(code),
-      api.adminSyncRuns(code),
+  const loadAll = async () => {
+    const [aRes, tRes, rRes, admRes] = await Promise.all([
+      api.adminGetArticles(),
+      api.adminGetTips(),
+      api.adminSyncRuns(),
+      api.adminGetAdmins(),
     ]);
     setArticles(aRes.articles);
     setTips(tRes.tips);
     setRuns(rRes.runs);
-  };
-
-  const handleLogin = async (e?: React.FormEvent) => {
-    e?.preventDefault();
-    setAuthError(null);
-    try {
-      await api.adminVerify(passcode);
-      sessionStorage.setItem('gn_admin_code', passcode);
-      setUnlocked(true);
-      await loadAll(passcode);
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Invalid passcode');
-      setUnlocked(false);
-    }
+    setAdmins(admRes.admins);
   };
 
   useEffect(() => {
-    if (passcode) {
-      handleLogin();
+    if (user?.isAdmin) {
+      loadAll().catch((err) => setSyncResult(err.message));
     }
-  }, []);
+  }, [user?.id, user?.isAdmin]);
 
   const handleSync = async () => {
     setSyncing(true);
     setSyncResult(null);
     try {
-      const res = await api.adminSync(passcode);
+      const res = await api.adminSync();
       setSyncResult(
         `Synced! Fetched ${res.fetched} RSS items, inserted ${res.inserted} new (${res.aiEnriched} AI-enriched).`
       );
-      await loadAll(passcode);
+      await loadAll();
       onDataChanged();
     } catch (err) {
       setSyncResult(err instanceof Error ? err.message : 'Sync failed');
@@ -110,9 +108,9 @@ export function AdminNewsroom({
     setReclassifying(true);
     setSyncResult(null);
     try {
-      const res = await api.adminReclassify(passcode);
-      setSyncResult(`Reclassified ${res.processed} articles (${res.updated} updated with improved silo/emotion/tags).`);
-      await loadAll(passcode);
+      const res = await api.adminReclassify();
+      setSyncResult(`Reclassified ${res.processed} articles (${res.updated} updated).`);
+      await loadAll();
       onDataChanged();
     } catch (err) {
       setSyncResult(err instanceof Error ? err.message : 'Reclassify failed');
@@ -123,7 +121,7 @@ export function AdminNewsroom({
 
   const handleManualPublish = async (e: React.FormEvent) => {
     e.preventDefault();
-    await api.adminCreateArticle(passcode, {
+    await api.adminCreateArticle({
       title: newTitle,
       summary: newSummary,
       url: newUrl,
@@ -137,38 +135,65 @@ export function AdminNewsroom({
     setNewSummary('');
     setNewUrl('');
     setShowPublish(false);
-    await loadAll(passcode);
+    await loadAll();
     onDataChanged();
   };
 
-  if (!unlocked) {
+  const handleAddAdmin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newAdminEmail.trim()) return;
+    setSyncResult(null);
+    try {
+      await api.adminAddAdmin(newAdminEmail.trim());
+      setNewAdminEmail('');
+      await loadAll();
+    } catch (err) {
+      setSyncResult(err instanceof Error ? err.message : 'Failed to add editor');
+    }
+  };
+
+  // Gate 1: Not signed in
+  if (!user) {
     return (
-      <div className="mx-auto max-w-md gn-card p-6 space-y-4">
-        <div className="flex items-center gap-2">
+      <div className="mx-auto max-w-md gn-card p-6 space-y-4 text-center">
+        <div className="flex items-center justify-center gap-2">
           <Lock className="h-5 w-5" />
-          <h1 className="font-display text-xl font-bold">Newsroom Admin</h1>
+          <h1 className="font-display text-xl font-bold">Newsroom Access</h1>
         </div>
-        <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-          Enter your deployment <code>ADMIN_PASSCODE</code> to manage stories, review citizen tips, and trigger wire syncs.
+        <p className="text-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+          Sign in with an authorized Google account to manage stories, review citizen tips, and trigger wire syncs.
         </p>
-        <form onSubmit={handleLogin} className="space-y-3">
-          <input
-            type="password"
-            value={passcode}
-            onChange={(e) => setPasscode(e.target.value)}
-            placeholder="Admin passcode"
-            required
-            className="w-full rounded-lg border px-3 py-2 text-sm bg-transparent outline-none"
-            style={{ borderColor: 'var(--border)' }}
+        <div className="flex justify-center pt-1">
+          <GoogleSignInButton
+            clientId={googleClientId}
+            onCredential={onGoogleCredential}
+            size="large"
+            text="signin_with"
           />
-          {authError && <p className="text-xs text-rose-500">{authError}</p>}
-          <button
-            type="submit"
-            className="gn-accent-btn w-full py-2 text-sm font-semibold cursor-pointer"
-          >
-            Unlock Newsroom
-          </button>
-        </form>
+        </div>
+      </div>
+    );
+  }
+
+  // Gate 2: Signed in, but NOT in Newsroom allowlist
+  if (!user.isAdmin) {
+    return (
+      <div className="mx-auto max-w-md gn-card p-6 space-y-4 text-center">
+        <div className="flex items-center justify-center gap-2 text-amber-500">
+          <ShieldAlert className="h-5 w-5" />
+          <h1 className="font-display text-xl font-bold" style={{ color: 'var(--text)' }}>
+            Newsroom Restricted
+          </h1>
+        </div>
+        <p className="text-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+          You are signed in as <strong>{user.email}</strong>. Anyone can sign in to GlobalNews, but the Newsroom is restricted to selected editors.
+        </p>
+        <button
+          onClick={onLogout}
+          className="gn-card inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold cursor-pointer"
+        >
+          <LogOut className="h-3.5 w-3.5" /> Sign out &amp; switch account
+        </button>
       </div>
     );
   }
@@ -179,10 +204,10 @@ export function AdminNewsroom({
         <div>
           <h1 className="font-display text-2xl font-bold">Newsroom Admin</h1>
           <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-            Manage live wire syncs, articles, and citizen tip promotions.
+            Signed in as <strong>{user.email}</strong> · Manage wire syncs, articles, tips, and editor access.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={handleSync}
             disabled={syncing}
@@ -199,14 +224,10 @@ export function AdminNewsroom({
             {reclassifying ? 'Reclassifying...' : 'Reclassify All'}
           </button>
           <button
-            onClick={() => {
-              sessionStorage.removeItem('gn_admin_code');
-              setPasscode('');
-              setUnlocked(false);
-            }}
+            onClick={onLogout}
             className="gn-card inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold cursor-pointer"
           >
-            <LogOut className="h-3.5 w-3.5" /> Lock
+            <LogOut className="h-3.5 w-3.5" /> Sign out
           </button>
         </div>
       </div>
@@ -218,12 +239,13 @@ export function AdminNewsroom({
       )}
 
       {/* Tabs */}
-      <div className="flex gap-2 border-b pb-2" style={{ borderColor: 'var(--border)' }}>
+      <div className="flex flex-wrap gap-2 border-b pb-2" style={{ borderColor: 'var(--border)' }}>
         {(
           [
             ['articles', `Articles (${articles.length})`],
             ['tips', `Citizen Tips (${tips.filter((t) => t.status === 'pending').length} pending)`],
             ['sync', `Sync History (${runs.length})`],
+            ['access', `Newsroom Access (${admins.length})`],
           ] as const
         ).map(([id, label]) => (
           <button
@@ -362,8 +384,8 @@ export function AdminNewsroom({
                 <div className="flex items-center gap-1.5">
                   <button
                     onClick={async () => {
-                      await api.adminUpdateArticle(passcode, a.id, { pinned: !a.pinned });
-                      await loadAll(passcode);
+                      await api.adminUpdateArticle(a.id, { pinned: !a.pinned });
+                      await loadAll();
                       onDataChanged();
                     }}
                     className="p-1.5 rounded-lg border cursor-pointer"
@@ -377,8 +399,8 @@ export function AdminNewsroom({
                   </button>
                   <button
                     onClick={async () => {
-                      await api.adminUpdateArticle(passcode, a.id, { hidden: !a.hidden });
-                      await loadAll(passcode);
+                      await api.adminUpdateArticle(a.id, { hidden: !a.hidden });
+                      await loadAll();
                       onDataChanged();
                     }}
                     className="p-1.5 rounded-lg border cursor-pointer"
@@ -389,8 +411,8 @@ export function AdminNewsroom({
                   </button>
                   <button
                     onClick={async () => {
-                      await api.adminDeleteArticle(passcode, a.id);
-                      await loadAll(passcode);
+                      await api.adminDeleteArticle(a.id);
+                      await loadAll();
                       onDataChanged();
                     }}
                     className="p-1.5 rounded-lg border text-rose-500 cursor-pointer"
@@ -432,8 +454,8 @@ export function AdminNewsroom({
                   {t.status !== 'approved' && (
                     <button
                       onClick={async () => {
-                        await api.adminPromoteTip(passcode, t.id);
-                        await loadAll(passcode);
+                        await api.adminPromoteTip(t.id);
+                        await loadAll();
                         onDataChanged();
                       }}
                       className="gn-accent-btn inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold cursor-pointer"
@@ -444,8 +466,8 @@ export function AdminNewsroom({
                   {t.status === 'pending' && (
                     <button
                       onClick={async () => {
-                        await api.adminUpdateTip(passcode, t.id, 'rejected');
-                        await loadAll(passcode);
+                        await api.adminUpdateTip(t.id, 'rejected');
+                        await loadAll();
                       }}
                       className="gn-card inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold cursor-pointer"
                     >
@@ -454,8 +476,8 @@ export function AdminNewsroom({
                   )}
                   <button
                     onClick={async () => {
-                      await api.adminDeleteTip(passcode, t.id);
-                      await loadAll(passcode);
+                      await api.adminDeleteTip(t.id);
+                      await loadAll();
                     }}
                     className="gn-card p-1.5 text-rose-500 cursor-pointer"
                   >
@@ -484,6 +506,57 @@ export function AdminNewsroom({
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {tab === 'access' && (
+        <div className="space-y-4 max-w-xl">
+          <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+            Anyone can sign in to GlobalNews with Google, but only the email addresses listed below can open the Newsroom admin panel.
+          </p>
+
+          <form onSubmit={handleAddAdmin} className="flex gap-2">
+            <input
+              type="email"
+              required
+              value={newAdminEmail}
+              onChange={(e) => setNewAdminEmail(e.target.value)}
+              placeholder="editor@example.com"
+              className="flex-1 rounded-lg border px-3 py-2 text-xs bg-transparent outline-none"
+              style={{ borderColor: 'var(--border)' }}
+            />
+            <button
+              type="submit"
+              className="gn-accent-btn inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold cursor-pointer"
+            >
+              <UserPlus className="h-3.5 w-3.5" /> Grant Access
+            </button>
+          </form>
+
+          <div className="space-y-2">
+            {admins.map((adm) => (
+              <div key={adm.email} className="gn-card p-3 flex items-center justify-between text-xs">
+                <div>
+                  <span className="font-semibold">{adm.email}</span>
+                  <span className="ml-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    {adm.locked ? 'Primary Admin' : `Added by ${adm.addedBy}`}
+                  </span>
+                </div>
+                {!adm.locked && (
+                  <button
+                    onClick={async () => {
+                      await api.adminRemoveAdmin(adm.email);
+                      await loadAll();
+                    }}
+                    className="p-1.5 text-rose-500 hover:opacity-75 cursor-pointer"
+                    title="Revoke Newsroom access"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
         </div>
       )}
     </section>

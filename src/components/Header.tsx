@@ -3,15 +3,18 @@ import {
   BarChart3,
   Globe2,
   Layers,
+  LogOut,
   Menu,
   Newspaper,
   Scale,
   Search,
   Send,
+  Shield,
   Sliders,
   X,
 } from 'lucide-react';
-import type { ThemeType } from '../../shared/types';
+import type { AuthUser, ThemeType } from '../../shared/types';
+import { GoogleSignInButton } from './GoogleSignInButton';
 
 export type ViewId = 'feed' | 'silos' | 'sources' | 'swipe' | 'feeds' | 'pulse' | 'tips' | 'admin';
 
@@ -38,6 +41,10 @@ export function Header({
   onThemeChange,
   searchQuery,
   onSearchChange,
+  user,
+  googleClientId,
+  onGoogleCredential,
+  onLogout,
 }: {
   activeView: ViewId;
   onNavigate: (view: ViewId) => void;
@@ -45,6 +52,10 @@ export function Header({
   onThemeChange: (t: ThemeType) => void;
   searchQuery: string;
   onSearchChange: (q: string) => void;
+  user: AuthUser | null;
+  googleClientId: string;
+  onGoogleCredential: (credential: string) => void;
+  onLogout: () => void;
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -145,6 +156,57 @@ export function Header({
             ))}
           </div>
 
+          {/* User Auth */}
+          <div className="hidden sm:flex items-center gap-1.5">
+            {user ? (
+              <>
+                {user.isAdmin && (
+                  <button
+                    onClick={() => onNavigate('admin')}
+                    className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold cursor-pointer"
+                    style={
+                      activeView === 'admin'
+                        ? { backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }
+                        : { backgroundColor: 'var(--surface-muted)', color: 'var(--text)' }
+                    }
+                    title="Open Newsroom Admin"
+                  >
+                    <Shield className="h-3.5 w-3.5" /> Newsroom
+                  </button>
+                )}
+                <div
+                  className="inline-flex items-center gap-1.5 rounded-full border pl-1 pr-2.5 py-0.5 text-xs"
+                  style={{ borderColor: 'var(--border)' }}
+                  title={user.email}
+                >
+                  {user.picture ? (
+                    <img src={user.picture} alt="" className="h-5 w-5 rounded-full" referrerPolicy="no-referrer" />
+                  ) : (
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full gn-muted text-[10px] font-bold">
+                      {user.name.slice(0, 1).toUpperCase()}
+                    </span>
+                  )}
+                  <span className="max-w-[90px] truncate font-medium">{user.name.split(' ')[0]}</span>
+                </div>
+                <button
+                  onClick={onLogout}
+                  className="p-1.5 rounded-lg border hover:opacity-75 cursor-pointer"
+                  style={{ borderColor: 'var(--border)' }}
+                  title="Sign out"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                </button>
+              </>
+            ) : (
+              <GoogleSignInButton
+                clientId={googleClientId}
+                onCredential={onGoogleCredential}
+                size="small"
+                text="signin"
+              />
+            )}
+          </div>
+
           <button
             onClick={() => setMobileOpen((v) => !v)}
             className="lg:hidden p-2 rounded-lg border cursor-pointer"
@@ -223,6 +285,48 @@ export function Header({
                 </button>
               ))}
             </div>
+          </div>
+          <div className="flex items-center justify-between pt-2 border-t" style={{ borderColor: 'var(--border)' }}>
+            {user ? (
+              <div className="flex items-center justify-between w-full gap-2">
+                <div className="flex items-center gap-2 min-w-0 text-xs">
+                  {user.picture && (
+                    <img src={user.picture} alt="" className="h-6 w-6 rounded-full" referrerPolicy="no-referrer" />
+                  )}
+                  <span className="truncate font-medium">{user.email}</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {user.isAdmin && (
+                    <button
+                      onClick={() => {
+                        onNavigate('admin');
+                        setMobileOpen(false);
+                      }}
+                      className="gn-accent-btn px-2.5 py-1 text-xs font-semibold"
+                    >
+                      Newsroom
+                    </button>
+                  )}
+                  <button
+                    onClick={() => {
+                      onLogout();
+                      setMobileOpen(false);
+                    }}
+                    className="rounded-md border px-2.5 py-1 text-xs"
+                    style={{ borderColor: 'var(--border)' }}
+                  >
+                    Sign out
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <GoogleSignInButton
+                clientId={googleClientId}
+                onCredential={onGoogleCredential}
+                size="medium"
+                text="signin_with"
+              />
+            )}
           </div>
         </div>
       )}

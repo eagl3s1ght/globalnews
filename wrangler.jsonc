@@ -24,7 +24,9 @@
   ],
   "vars": {
     "APP_VERSION": "3.0.0",
-    "SITE_NAME": "GlobalNews"
+    "SITE_NAME": "GlobalNews",
+    "GOOGLE_CLIENT_ID": "432165540506-flqj1g96uvnp4fuusutplv32gjv4qh3d.apps.googleusercontent.com",
+    "ADMIN_EMAILS": "eagleenterprises08@gmail.com"
   },
   "observability": {
     "enabled": true

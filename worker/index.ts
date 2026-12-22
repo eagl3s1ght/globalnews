@@ -1,7 +1,9 @@
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
+import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import type {
   ArticleComment,
+  AuthUser,
   CategoryId,
   CustomFeed,
   Emotion,
@@ -106,17 +108,182 @@ async function hydrateArticles(db: D1Database, rows: ArticleRow[]): Promise<News
   }));
 }
 
-function requireAdmin(c: { env: Env; req: { header: (name: string) => string | undefined } }) {
-  const configured = c.env.ADMIN_PASSCODE;
-  if (!configured) {
-    return { ok: false as const, status: 503 as const, error: 'Admin passcode is not configured on this deployment.' };
-  }
-  const provided = c.req.header('X-Admin-Passcode') || '';
-  if (!provided || provided !== configured) {
-    return { ok: false as const, status: 401 as const, error: 'Unauthorized' };
-  }
-  return { ok: true as const };
+const SESSION_COOKIE = 'gn_session';
+const SESSION_TTL_DAYS = 30;
+
+function getEnvAdminEmails(env: Env): Set<string> {
+  const raw = env.ADMIN_EMAILS || 'eagleenterprises08@gmail.com';
+  return new Set(
+    raw
+      .split(',')
+      .map((e) => e.trim().toLowerCase())
+      .filter(Boolean)
+  );
 }
+
+async function isEmailAdmin(env: Env, email: string): Promise<boolean> {
+  const normalized = email.trim().toLowerCase();
+  if (!normalized) return false;
+  if (getEnvAdminEmails(env).has(normalized)) return true;
+  const row = await env.DB.prepare(`SELECT email FROM admin_emails WHERE lower(email) = ?`)
+    .bind(normalized)
+    .first<{ email: string }>()
+    .catch(() => null);
+  return Boolean(row);
+}
+
+async function getSessionUser(c: { env: Env; req: { raw: Request } }): Promise<AuthUser | null> {
+  const token = getCookie(c as never, SESSION_COOKIE);
+  if (!token) return null;
+
+  const row = await c.env.DB.prepare(
+    `SELECT u.id, u.email, u.name, u.picture, s.expires_at
+     FROM sessions s
+     JOIN users u ON u.id = s.user_id
+     WHERE s.token = ?`
+  )
+    .bind(token)
+    .first<{ id: string; email: string; name: string; picture: string | null; expires_at: string }>()
+    .catch(() => null);
+
+  if (!row) return null;
+  if (new Date(row.expires_at).getTime() < Date.now()) {
+    await c.env.DB.prepare(`DELETE FROM sessions WHERE token = ?`).bind(token).run().catch(() => {});
+    return null;
+  }
+
+  const isAdmin = await isEmailAdmin(c.env, row.email);
+  return {
+    id: row.id,
+    email: row.email,
+    name: row.name,
+    picture: row.picture,
+    isAdmin,
+  };
+}
+
+async function requireAdmin(c: {
+  env: Env;
+  req: { header: (name: string) => string | undefined; raw: Request };
+}) {
+  // 1. Check Google-authenticated session cookie
+  const user = await getSessionUser(c);
+  if (user) {
+    if (user.isAdmin) {
+      return { ok: true as const, user };
+    }
+    return {
+      ok: false as const,
+      status: 403 as const,
+      error: `Signed in as ${user.email}, which does not have Newsroom access.`,
+    };
+  }
+
+  // 2. Fallback: optional X-Admin-Passcode header for CLI/automation
+  const configured = c.env.ADMIN_PASSCODE;
+  const provided = c.req.header('X-Admin-Passcode') || '';
+  if (configured && provided && provided === configured) {
+    return { ok: true as const, user: null };
+  }
+
+  return {
+    ok: false as const,
+    status: 401 as const,
+    error: 'Please sign in with an authorized Google account.',
+  };
+}
+
+// 0. Auth (Google Sign-In for anyone; Newsroom gated to selected admins)
+app.get('/api/auth/me', async (c) => {
+  const user = await getSessionUser(c);
+  return c.json({
+    user,
+    googleClientId: c.env.GOOGLE_CLIENT_ID || '',
+  });
+});
+
+app.post('/api/auth/google', async (c) => {
+  const body = await c.req
+    .json<{ credential?: string }>()
+    .catch(() => ({} as { credential?: string }));
+  const idToken = (body.credential || '').trim();
+  if (!idToken) {
+    return c.json({ error: 'Missing Google credential token.' }, 400);
+  }
+
+  const verifyRes = await fetch(
+    `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`
+  );
+  if (!verifyRes.ok) {
+    return c.json({ error: 'Google token verification failed.' }, 401);
+  }
+
+  const info = (await verifyRes.json()) as {
+    sub?: string;
+    email?: string;
+    email_verified?: string | boolean;
+    name?: string;
+    picture?: string;
+    aud?: string;
+  };
+
+  if (c.env.GOOGLE_CLIENT_ID && info.aud !== c.env.GOOGLE_CLIENT_ID) {
+    return c.json({ error: 'Google token audience mismatch.' }, 401);
+  }
+  if (!info.sub || !info.email || (info.email_verified !== 'true' && info.email_verified !== true)) {
+    return c.json({ error: 'Google account email is not verified.' }, 401);
+  }
+
+  const email = info.email.trim().toLowerCase();
+  const name = (info.name || email.split('@')[0]).trim();
+  const picture = info.picture || null;
+  const nowIso = new Date().toISOString();
+
+  await c.env.DB.prepare(
+    `INSERT INTO users (id, email, name, picture, created_at, last_login_at)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET email = excluded.email, name = excluded.name, picture = excluded.picture, last_login_at = excluded.last_login_at`
+  )
+    .bind(info.sub, email, name, picture, nowIso, nowIso)
+    .run();
+
+  const token = `${crypto.randomUUID()}-${crypto.randomUUID()}`;
+  const expiresAt = new Date(Date.now() + SESSION_TTL_DAYS * 86400 * 1000).toISOString();
+  await c.env.DB.prepare(
+    `INSERT INTO sessions (token, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)`
+  )
+    .bind(token, info.sub, expiresAt, nowIso)
+    .run();
+
+  const isHttps = new URL(c.req.url).protocol === 'https:';
+  setCookie(c, SESSION_COOKIE, token, {
+    httpOnly: true,
+    secure: isHttps,
+    sameSite: 'Lax',
+    path: '/',
+    maxAge: SESSION_TTL_DAYS * 86400,
+  });
+
+  const isAdmin = await isEmailAdmin(c.env, email);
+  return c.json({
+    user: {
+      id: info.sub,
+      email,
+      name,
+      picture,
+      isAdmin,
+    } satisfies AuthUser,
+  });
+});
+
+app.post('/api/auth/logout', async (c) => {
+  const token = getCookie(c, SESSION_COOKIE);
+  if (token) {
+    await c.env.DB.prepare(`DELETE FROM sessions WHERE token = ?`).bind(token).run().catch(() => {});
+  }
+  deleteCookie(c, SESSION_COOKIE, { path: '/' });
+  return c.json({ ok: true });
+});
 
 // 1. Health
 app.get('/api/health', async (c) => {
@@ -871,28 +1038,75 @@ app.delete('/api/feeds/:id', async (c) => {
 
 // ==================== ADMIN ROUTES ====================
 
-app.post('/api/admin/verify', (c) => {
-  const auth = requireAdmin(c);
+app.post('/api/admin/verify', async (c) => {
+  const auth = await requireAdmin(c);
   if (!auth.ok) return c.json({ error: auth.error }, auth.status);
+  return c.json({ ok: true, user: auth.user });
+});
+
+app.get('/api/admin/admins', async (c) => {
+  const auth = await requireAdmin(c);
+  if (!auth.ok) return c.json({ error: auth.error }, auth.status);
+  const envAdmins = [...getEnvAdminEmails(c.env)];
+  const dbRows = await c.env.DB.prepare(
+    `SELECT email, added_by, created_at FROM admin_emails ORDER BY created_at ASC`
+  ).all<{ email: string; added_by: string; created_at: string }>();
+  const map = new Map<string, { email: string; addedBy: string; locked: boolean }>();
+  for (const e of envAdmins) {
+    map.set(e, { email: e, addedBy: 'env', locked: true });
+  }
+  for (const r of dbRows.results || []) {
+    const lower = r.email.toLowerCase();
+    if (!map.has(lower)) {
+      map.set(lower, { email: lower, addedBy: r.added_by, locked: false });
+    }
+  }
+  return c.json({ admins: [...map.values()] });
+});
+
+app.post('/api/admin/admins', async (c) => {
+  const auth = await requireAdmin(c);
+  if (!auth.ok) return c.json({ error: auth.error }, auth.status);
+  const body = await c.req.json<{ email?: string }>().catch(() => ({} as { email?: string }));
+  const email = (body.email || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return c.json({ error: 'Valid email address required.' }, 400);
+  }
+  await c.env.DB.prepare(
+    `INSERT OR IGNORE INTO admin_emails (email, added_by) VALUES (?, ?)`
+  )
+    .bind(email, auth.user?.email || 'admin')
+    .run();
+  return c.json({ ok: true, email }, 201);
+});
+
+app.delete('/api/admin/admins/:email', async (c) => {
+  const auth = await requireAdmin(c);
+  if (!auth.ok) return c.json({ error: auth.error }, auth.status);
+  const email = decodeURIComponent(c.req.param('email')).trim().toLowerCase();
+  if (getEnvAdminEmails(c.env).has(email)) {
+    return c.json({ error: 'Primary admin email cannot be removed.' }, 400);
+  }
+  await c.env.DB.prepare(`DELETE FROM admin_emails WHERE lower(email) = ?`).bind(email).run();
   return c.json({ ok: true });
 });
 
 app.post('/api/admin/sync', async (c) => {
-  const auth = requireAdmin(c);
+  const auth = await requireAdmin(c);
   if (!auth.ok) return c.json({ error: auth.error }, auth.status);
   const result = await syncNewsFeeds(c.env);
   return c.json({ ok: true, ...result });
 });
 
 app.post('/api/admin/reclassify', async (c) => {
-  const auth = requireAdmin(c);
+  const auth = await requireAdmin(c);
   if (!auth.ok) return c.json({ error: auth.error }, auth.status);
   const result = await reclassifyAllArticles(c.env);
   return c.json({ ok: true, ...result });
 });
 
 app.get('/api/admin/sync-runs', async (c) => {
-  const auth = requireAdmin(c);
+  const auth = await requireAdmin(c);
   if (!auth.ok) return c.json({ error: auth.error }, auth.status);
   const rows = await c.env.DB.prepare(
     `SELECT * FROM sync_runs ORDER BY started_at DESC LIMIT 15`
@@ -901,7 +1115,7 @@ app.get('/api/admin/sync-runs', async (c) => {
 });
 
 app.get('/api/admin/articles', async (c) => {
-  const auth = requireAdmin(c);
+  const auth = await requireAdmin(c);
   if (!auth.ok) return c.json({ error: auth.error }, auth.status);
   const rows = await c.env.DB.prepare(
     `SELECT * FROM articles ORDER BY pinned DESC, published_at DESC LIMIT 120`
@@ -911,7 +1125,7 @@ app.get('/api/admin/articles', async (c) => {
 });
 
 app.post('/api/admin/articles', async (c) => {
-  const auth = requireAdmin(c);
+  const auth = await requireAdmin(c);
   if (!auth.ok) return c.json({ error: auth.error }, auth.status);
   const body = await c.req.json<Partial<NewsArticle>>().catch(() => ({} as Partial<NewsArticle>));
   if (!body.title || !body.summary || !body.url) {
@@ -956,7 +1170,7 @@ app.post('/api/admin/articles', async (c) => {
 });
 
 app.patch('/api/admin/articles/:id', async (c) => {
-  const auth = requireAdmin(c);
+  const auth = await requireAdmin(c);
   if (!auth.ok) return c.json({ error: auth.error }, auth.status);
   const id = c.req.param('id');
   const body = await c.req.json<Partial<NewsArticle>>().catch(() => ({} as Partial<NewsArticle>));
@@ -979,7 +1193,7 @@ app.patch('/api/admin/articles/:id', async (c) => {
 });
 
 app.delete('/api/admin/articles/:id', async (c) => {
-  const auth = requireAdmin(c);
+  const auth = await requireAdmin(c);
   if (!auth.ok) return c.json({ error: auth.error }, auth.status);
   const id = c.req.param('id');
   await c.env.DB.prepare(`DELETE FROM articles WHERE id = ?`).bind(id).run();
@@ -987,7 +1201,7 @@ app.delete('/api/admin/articles/:id', async (c) => {
 });
 
 app.get('/api/admin/tips', async (c) => {
-  const auth = requireAdmin(c);
+  const auth = await requireAdmin(c);
   if (!auth.ok) return c.json({ error: auth.error }, auth.status);
   const rows = await c.env.DB.prepare(`SELECT * FROM tips ORDER BY created_at DESC LIMIT 100`).all<{
     id: string;
@@ -1023,7 +1237,7 @@ app.get('/api/admin/tips', async (c) => {
 });
 
 app.post('/api/admin/tips/:id/promote', async (c) => {
-  const auth = requireAdmin(c);
+  const auth = await requireAdmin(c);
   if (!auth.ok) return c.json({ error: auth.error }, auth.status);
   const tipId = c.req.param('id');
   const tip = await c.env.DB.prepare(`SELECT * FROM tips WHERE id = ?`).bind(tipId).first<{
@@ -1079,7 +1293,7 @@ app.post('/api/admin/tips/:id/promote', async (c) => {
 });
 
 app.patch('/api/admin/tips/:id', async (c) => {
-  const auth = requireAdmin(c);
+  const auth = await requireAdmin(c);
   if (!auth.ok) return c.json({ error: auth.error }, auth.status);
   const tipId = c.req.param('id');
   const body = await c.req.json<{ status?: 'pending' | 'approved' | 'rejected' }>().catch(() => ({} as { status?: 'pending' | 'approved' | 'rejected' }));
@@ -1089,14 +1303,14 @@ app.patch('/api/admin/tips/:id', async (c) => {
 });
 
 app.delete('/api/admin/tips/:id', async (c) => {
-  const auth = requireAdmin(c);
+  const auth = await requireAdmin(c);
   if (!auth.ok) return c.json({ error: auth.error }, auth.status);
   await c.env.DB.prepare(`DELETE FROM tips WHERE id = ?`).bind(c.req.param('id')).run();
   return c.json({ ok: true });
 });
 
 app.post('/api/admin/silos', async (c) => {
-  const auth = requireAdmin(c);
+  const auth = await requireAdmin(c);
   if (!auth.ok) return c.json({ error: auth.error }, auth.status);
   const body = await c.req.json<Partial<Silo>>().catch(() => ({} as Partial<Silo>));
   const code = (body.code || '').toLowerCase().replace(/[^a-z0-9-]/g, '');

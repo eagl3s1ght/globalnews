@@ -1,5 +1,6 @@
 import type {
   ArticleComment,
+  AuthUser,
   CustomFeed,
   NewsArticle,
   PulseStats,
@@ -12,6 +13,7 @@ import type {
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
+    credentials: 'include',
     ...init,
     headers: {
       'Content-Type': 'application/json',
@@ -40,6 +42,17 @@ export interface ArticleQuery {
 }
 
 export const api = {
+  // Auth
+  getAuthMe: () => request<{ user: AuthUser | null; googleClientId: string }>('/api/auth/me'),
+
+  loginWithGoogle: (credential: string) =>
+    request<{ user: AuthUser }>('/api/auth/google', {
+      method: 'POST',
+      body: JSON.stringify({ credential }),
+    }),
+
+  logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+
   getHealth: () =>
     request<{
       status: string;
@@ -123,26 +136,18 @@ export const api = {
   deleteFeed: (id: string) =>
     request<{ ok: boolean }>(`/api/feeds/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
-  // Admin
-  adminVerify: (passcode: string) =>
-    request<{ ok: boolean }>('/api/admin/verify', {
-      method: 'POST',
-      headers: { 'X-Admin-Passcode': passcode },
-    }),
-
-  adminSync: (passcode: string) =>
+  // Admin (cookie-authenticated for Google admins; optional passcode fallback)
+  adminSync: () =>
     request<{ ok: boolean; fetched: number; inserted: number; aiEnriched: number }>('/api/admin/sync', {
       method: 'POST',
-      headers: { 'X-Admin-Passcode': passcode },
     }),
 
-  adminReclassify: (passcode: string) =>
+  adminReclassify: () =>
     request<{ ok: boolean; processed: number; updated: number }>('/api/admin/reclassify', {
       method: 'POST',
-      headers: { 'X-Admin-Passcode': passcode },
     }),
 
-  adminSyncRuns: (passcode: string) =>
+  adminSyncRuns: () =>
     request<{
       runs: Array<{
         id: string;
@@ -154,63 +159,62 @@ export const api = {
         status: string;
         error: string | null;
       }>;
-    }>('/api/admin/sync-runs', {
-      headers: { 'X-Admin-Passcode': passcode },
-    }),
+    }>('/api/admin/sync-runs'),
 
-  adminGetArticles: (passcode: string) =>
-    request<{ articles: NewsArticle[] }>('/api/admin/articles', {
-      headers: { 'X-Admin-Passcode': passcode },
-    }),
+  adminGetArticles: () => request<{ articles: NewsArticle[] }>('/api/admin/articles'),
 
-  adminCreateArticle: (passcode: string, payload: Partial<NewsArticle>) =>
+  adminCreateArticle: (payload: Partial<NewsArticle>) =>
     request<{ ok: boolean; id: string }>('/api/admin/articles', {
       method: 'POST',
-      headers: { 'X-Admin-Passcode': passcode },
       body: JSON.stringify(payload),
     }),
 
-  adminUpdateArticle: (passcode: string, id: string, payload: Partial<NewsArticle>) =>
+  adminUpdateArticle: (id: string, payload: Partial<NewsArticle>) =>
     request<{ ok: boolean }>(`/api/admin/articles/${encodeURIComponent(id)}`, {
       method: 'PATCH',
-      headers: { 'X-Admin-Passcode': passcode },
       body: JSON.stringify(payload),
     }),
 
-  adminDeleteArticle: (passcode: string, id: string) =>
+  adminDeleteArticle: (id: string) =>
     request<{ ok: boolean }>(`/api/admin/articles/${encodeURIComponent(id)}`, {
       method: 'DELETE',
-      headers: { 'X-Admin-Passcode': passcode },
     }),
 
-  adminGetTips: (passcode: string) =>
-    request<{ tips: Tip[] }>('/api/admin/tips', {
-      headers: { 'X-Admin-Passcode': passcode },
-    }),
+  adminGetTips: () => request<{ tips: Tip[] }>('/api/admin/tips'),
 
-  adminPromoteTip: (passcode: string, id: string) =>
+  adminPromoteTip: (id: string) =>
     request<{ ok: boolean; articleId: string }>(`/api/admin/tips/${encodeURIComponent(id)}/promote`, {
       method: 'POST',
-      headers: { 'X-Admin-Passcode': passcode },
     }),
 
-  adminUpdateTip: (passcode: string, id: string, status: 'pending' | 'approved' | 'rejected') =>
+  adminUpdateTip: (id: string, status: 'pending' | 'approved' | 'rejected') =>
     request<{ ok: boolean }>(`/api/admin/tips/${encodeURIComponent(id)}`, {
       method: 'PATCH',
-      headers: { 'X-Admin-Passcode': passcode },
       body: JSON.stringify({ status }),
     }),
 
-  adminDeleteTip: (passcode: string, id: string) =>
+  adminDeleteTip: (id: string) =>
     request<{ ok: boolean }>(`/api/admin/tips/${encodeURIComponent(id)}`, {
       method: 'DELETE',
-      headers: { 'X-Admin-Passcode': passcode },
     }),
 
-  adminSaveSilo: (passcode: string, silo: Partial<Silo>) =>
+  adminSaveSilo: (silo: Partial<Silo>) =>
     request<{ ok: boolean }>('/api/admin/silos', {
       method: 'POST',
-      headers: { 'X-Admin-Passcode': passcode },
       body: JSON.stringify(silo),
+    }),
+
+  adminGetAdmins: () =>
+    request<{ admins: Array<{ email: string; addedBy: string; locked: boolean }> }>('/api/admin/admins'),
+
+  adminAddAdmin: (email: string) =>
+    request<{ ok: boolean; email: string }>('/api/admin/admins', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    }),
+
+  adminRemoveAdmin: (email: string) =>
+    request<{ ok: boolean }>(`/api/admin/admins/${encodeURIComponent(email)}`, {
+      method: 'DELETE',
     }),
 };

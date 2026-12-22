@@ -124,6 +124,14 @@ export interface PulseStats {
   trending: NewsArticle[];
 }
 
+export interface AuthUser {
+  id: string;
+  email: string;
+  name: string;
+  picture?: string | null;
+  isAdmin: boolean;
+}
+
 export const CATEGORIES: { id: CategoryId; label: string }[] = [
   { id: 'general', label: 'World' },
   { id: 'tech', label: 'Tech' },

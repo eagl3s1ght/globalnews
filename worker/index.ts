@@ -176,6 +176,8 @@ app.get('/api/articles', async (c) => {
   const emotion = c.req.query('emotion');
   const timeFocus = c.req.query('timeFocus');
   const category = c.req.query('category');
+  const tag = c.req.query('tag')?.toLowerCase().trim();
+  const sourceDomain = c.req.query('sourceDomain')?.toLowerCase().trim();
   const sourceType = c.req.query('sourceType');
   const q = c.req.query('q')?.trim();
   const sort = c.req.query('sort') || 'latest';
@@ -212,6 +214,16 @@ app.get('/api/articles', async (c) => {
     const list = category.split(',').map((s) => s.trim()).filter(Boolean);
     conditions.push(`category IN (${list.map(() => '?').join(',')})`);
     params.push(...list);
+  }
+
+  if (tag) {
+    conditions.push('tags_json LIKE ?');
+    params.push(`%"${tag}"%`);
+  }
+
+  if (sourceDomain) {
+    conditions.push('(source_domain = ? OR lower(source) = ?)');
+    params.push(sourceDomain, sourceDomain);
   }
 
   if (sourceType && sourceType !== 'both' && sourceType !== 'all') {

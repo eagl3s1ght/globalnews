@@ -59,11 +59,13 @@ export function SourcesView({
   silos,
   onSelectDomain,
   onSelectArticle,
+  onFilterFeed,
 }: {
   selectedDomain: string | null;
   silos: Silo[];
   onSelectDomain: (domain: string | null) => void;
   onSelectArticle: (article: NewsArticle) => void;
+  onFilterFeed?: (opts: { sourceDomain?: string; category?: NewsArticle['category']; tag?: string }) => void;
 }) {
   const [sources, setSources] = useState<SourceSummary[]>([]);
   const [totals, setTotals] = useState<{ all: number; day: number; month: number; year: number } | null>(null);
@@ -310,12 +312,17 @@ export function SourcesView({
             <h2 className="font-display text-base font-bold">Topics &amp; Silo Reach</h2>
             <div className="space-y-2">
               {breakdown.byCategory.map((c) => (
-                <div key={c.category} className="flex items-center justify-between text-xs">
+                <button
+                  type="button"
+                  key={c.category}
+                  onClick={() => onFilterFeed?.({ sourceDomain: breakdown.domain, category: c.category })}
+                  className="w-full flex items-center justify-between text-xs hover:underline cursor-pointer"
+                >
                   <span className="capitalize font-medium">{c.category}</span>
                   <span style={{ color: 'var(--text-muted)' }}>
                     <strong>{c.count}</strong> ({c.percentage}%)
                   </span>
-                </div>
+                </button>
               ))}
             </div>
             <div className="border-t pt-2.5 flex flex-wrap gap-1.5" style={{ borderColor: 'var(--border)' }}>
@@ -334,13 +341,16 @@ export function SourcesView({
             </h2>
             <div className="flex flex-wrap gap-1.5">
               {breakdown.topTags.map((t) => (
-                <span
+                <button
+                  type="button"
                   key={t.tag}
-                  className="rounded-full border px-2.5 py-1 text-xs font-medium"
+                  onClick={() => onFilterFeed?.({ sourceDomain: breakdown.domain, tag: t.tag })}
+                  title={`View all #${t.tag} articles from ${breakdown.domain}`}
+                  className="rounded-full border px-2.5 py-1 text-xs font-medium hover:underline cursor-pointer"
                   style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface-muted)' }}
                 >
                   #{t.tag} <span style={{ color: 'var(--text-muted)' }}>({t.count} · {t.percentage}%)</span>
-                </span>
+                </button>
               ))}
             </div>
           </div>
@@ -348,9 +358,21 @@ export function SourcesView({
 
         {/* Recent Articles from this source */}
         <div className="space-y-3">
-          <h2 className="font-display text-xl font-bold">
-            Recent Articles from {breakdown.domain}
-          </h2>
+          <div className="flex items-center justify-between">
+            <h2 className="font-display text-xl font-bold">
+              Recent Articles from {breakdown.domain}
+            </h2>
+            {onFilterFeed && (
+              <button
+                type="button"
+                onClick={() => onFilterFeed({ sourceDomain: breakdown.domain })}
+                className="text-xs font-semibold hover:underline cursor-pointer"
+                style={{ color: 'var(--accent)' }}
+              >
+                Browse all {breakdown.totalArticles} articles →
+              </button>
+            )}
+          </div>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {breakdown.recentArticles.map((article) => (
               <NewsCard
@@ -358,6 +380,7 @@ export function SourcesView({
                 article={article}
                 silo={silos.find((s) => s.code === article.silo)}
                 onSelect={onSelectArticle}
+                onSelectTag={(tag) => onFilterFeed?.({ tag })}
               />
             ))}
           </div>

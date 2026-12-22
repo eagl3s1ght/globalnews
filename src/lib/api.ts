@@ -30,6 +30,8 @@ export interface ArticleQuery {
   emotion?: string;
   timeFocus?: string;
   category?: string;
+  tag?: string;
+  sourceDomain?: string;
   sourceType?: string;
   q?: string;
   sort?: 'latest' | 'trending';

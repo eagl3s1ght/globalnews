@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Flame, RefreshCw, Shield } from 'lucide-react';
+import { Flame, RefreshCw, Shield, X } from 'lucide-react';
 import type { CategoryId, Emotion, NewsArticle, Silo, SourceType, ThemeType, TimeFocus } from '../shared/types';
 import { CATEGORIES, EMOTION_META } from '../shared/types';
 import { api } from './lib/api';
@@ -52,7 +52,16 @@ export function App() {
   const [activeSilo, setActiveSilo] = useState<string>('all');
   const [activeFocus, setActiveFocus] = useState<'all' | TimeFocus>('all');
   const [activeEmotion, setActiveEmotion] = useState<'all' | Emotion>('all');
-  const [activeCategory, setActiveCategory] = useState<'all' | CategoryId>('all');
+  const [activeCategory, setActiveCategory] = useState<'all' | CategoryId>(() => {
+    const p = new URLSearchParams(window.location.search).get('category') as CategoryId | null;
+    return p && CATEGORIES.some((c) => c.id === p) ? p : 'all';
+  });
+  const [activeTag, setActiveTag] = useState<string>(
+    () => new URLSearchParams(window.location.search).get('tag') || ''
+  );
+  const [activeSourceDomain, setActiveSourceDomain] = useState<string>(
+    () => new URLSearchParams(window.location.search).get('source') || ''
+  );
   const [sourceType, setSourceType] = useState<'both' | SourceType>('both');
   const [sort, setSort] = useState<'latest' | 'trending'>('latest');
   const [searchQuery, setSearchQuery] = useState('');
@@ -61,6 +70,7 @@ export function App() {
   const [articles, setArticles] = useState<NewsArticle[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(null);
   const [selectedArticle, setSelectedArticle] = useState<NewsArticle | null>(null);
 
@@ -100,27 +110,51 @@ export function App() {
     setLastSyncAt(healthRes.lastSyncAt);
   }, []);
 
-  const loadArticles = useCallback(async () => {
-    setLoading(true);
+  const loadArticles = useCallback(async (append = false, currentOffset = 0) => {
+    if (append) setLoadingMore(true);
+    else setLoading(true);
     try {
       const res = await api.getArticles({
         silo: activeSilo !== 'all' ? activeSilo : undefined,
         timeFocus: activeFocus !== 'all' ? activeFocus : undefined,
         emotion: activeEmotion !== 'all' ? activeEmotion : undefined,
         category: activeCategory !== 'all' ? activeCategory : undefined,
+        tag: activeTag || undefined,
+        sourceDomain: activeSourceDomain || undefined,
         sourceType: sourceType !== 'both' ? sourceType : undefined,
         q: searchQuery.trim() || undefined,
         sort,
         limit: 42,
+        offset: currentOffset,
       });
-      setArticles(res.articles);
+      setArticles((prev) => (append ? [...prev, ...res.articles] : res.articles));
       setTotal(res.total);
     } catch (err) {
       console.error('Failed to load articles:', err);
     } finally {
       setLoading(false);
+      setLoadingMore(false);
     }
-  }, [activeSilo, activeFocus, activeEmotion, activeCategory, sourceType, searchQuery, sort]);
+  }, [activeSilo, activeFocus, activeEmotion, activeCategory, activeTag, activeSourceDomain, sourceType, searchQuery, sort]);
+
+  const applyFeedFilter = (opts: { sourceDomain?: string; category?: CategoryId; tag?: string }) => {
+    setActiveSilo('all');
+    setActiveFocus('all');
+    setActiveEmotion('all');
+    setActiveCategory(opts.category ?? 'all');
+    setActiveTag(opts.tag ?? '');
+    setActiveSourceDomain(opts.sourceDomain ?? '');
+    setSearchQuery('');
+    const params = new URLSearchParams();
+    if (opts.category) params.set('category', opts.category);
+    if (opts.tag) params.set('tag', opts.tag);
+    if (opts.sourceDomain) params.set('source', opts.sourceDomain);
+    const qs = params.toString();
+    setView('feed');
+    setSelectedSourceDomain(null);
+    window.history.pushState({}, '', qs ? `/?${qs}` : '/');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   useEffect(() => {
     loadMetadata();
@@ -334,12 +368,34 @@ export function App() {
               </div>
             </section>
 
-            {/* Results summary */}
-            <div className="flex items-center justify-between text-xs" style={{ color: 'var(--text-muted)' }}>
-              <span>
-                Showing <strong>{articles.length}</strong> of <strong>{total}</strong> stories
-                {searchQuery ? ` matching "${searchQuery}"` : ''}
-              </span>
+            {/* Results summary & active tag/source chips */}
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs" style={{ color: 'var(--text-muted)' }}>
+              <div className="flex flex-wrap items-center gap-2">
+                <span>
+                  Showing <strong>{articles.length}</strong> of <strong>{total}</strong> stories
+                  {searchQuery ? ` matching "${searchQuery}"` : ''}
+                </span>
+                {activeTag && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTag('')}
+                    className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold cursor-pointer"
+                    style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                  >
+                    #{activeTag} <X className="h-3 w-3" />
+                  </button>
+                )}
+                {activeSourceDomain && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveSourceDomain('')}
+                    className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold cursor-pointer"
+                    style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                  >
+                    source: {activeSourceDomain} <X className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
               {lastSyncAt && <span>Wire updated {formatRelativeTime(lastSyncAt)}</span>}
             </div>
 
@@ -362,6 +418,8 @@ export function App() {
                     setActiveFocus('all');
                     setActiveEmotion('all');
                     setActiveCategory('all');
+                    setActiveTag('');
+                    setActiveSourceDomain('');
                     setSourceType('both');
                     setSearchQuery('');
                   }}
@@ -371,16 +429,33 @@ export function App() {
                 </button>
               </div>
             ) : (
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                {articles.map((article) => (
-                  <NewsCard
-                    key={article.id}
-                    article={article}
-                    silo={silos.find((s) => s.code === article.silo)}
-                    onSelect={setSelectedArticle}
-                    onSelectSource={(domain) => navigate('sources', domain)}
-                  />
-                ))}
+              <div className="space-y-6">
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  {articles.map((article) => (
+                    <NewsCard
+                      key={article.id}
+                      article={article}
+                      silo={silos.find((s) => s.code === article.silo)}
+                      onSelect={setSelectedArticle}
+                      onSelectSource={(domain) => navigate('sources', domain)}
+                      onSelectTag={(tag) => applyFeedFilter({ tag })}
+                    />
+                  ))}
+                </div>
+                {articles.length < total && (
+                  <div className="flex justify-center">
+                    <button
+                      type="button"
+                      disabled={loadingMore}
+                      onClick={() => loadArticles(true, articles.length)}
+                      className="gn-card px-6 py-2.5 text-xs font-semibold hover:opacity-80 disabled:opacity-50 cursor-pointer"
+                    >
+                      {loadingMore
+                        ? 'Loading more...'
+                        : `Load more stories (${total - articles.length} remaining)`}
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </>
@@ -404,6 +479,7 @@ export function App() {
             silos={silos}
             onSelectDomain={(domain) => navigate('sources', domain)}
             onSelectArticle={setSelectedArticle}
+            onFilterFeed={applyFeedFilter}
           />
         )}
 
@@ -467,6 +543,8 @@ export function App() {
           silos={silos}
           onClose={() => setSelectedArticle(null)}
           onSelectSource={(domain) => navigate('sources', domain)}
+          onSelectTag={(tag) => applyFeedFilter({ tag })}
+          onSelectCategory={(category) => applyFeedFilter({ category })}
           onArticleUpdated={(updated) => {
             setArticles((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
           }}

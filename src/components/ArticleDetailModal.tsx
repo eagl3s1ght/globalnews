@@ -13,6 +13,8 @@ export function ArticleDetailModal({
   onClose,
   onArticleUpdated,
   onSelectSource,
+  onSelectTag,
+  onSelectCategory,
 }: {
   articleId: string;
   initialArticle?: NewsArticle;
@@ -20,6 +22,8 @@ export function ArticleDetailModal({
   onClose: () => void;
   onArticleUpdated?: (article: NewsArticle) => void;
   onSelectSource?: (domain: string) => void;
+  onSelectTag?: (tag: string) => void;
+  onSelectCategory?: (category: NewsArticle['category']) => void;
 }) {
   const [article, setArticle] = useState<NewsArticle | null>(initialArticle || null);
   const [comments, setComments] = useState<ArticleComment[]>([]);
@@ -162,9 +166,34 @@ export function ArticleDetailModal({
                 <span className="rounded-full gn-muted px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider">
                   {article.timeFocus === 'future' ? 'Next / Forecast' : article.timeFocus === 'past' ? 'Archive' : 'Now'}
                 </span>
-                <span className="rounded-full gn-muted px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onSelectCategory) {
+                      onClose();
+                      onSelectCategory(article.category);
+                    }
+                  }}
+                  className="rounded-full gn-muted px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider hover:underline cursor-pointer"
+                >
                   {article.category}
-                </span>
+                </button>
+                {article.tags?.map((tag) => (
+                  <button
+                    type="button"
+                    key={tag}
+                    onClick={() => {
+                      if (onSelectTag) {
+                        onClose();
+                        onSelectTag(tag);
+                      }
+                    }}
+                    className="rounded-full border px-2 py-0.5 text-[11px] font-medium hover:underline cursor-pointer"
+                    style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}
+                  >
+                    #{tag}
+                  </button>
+                ))}
               </div>
 
               <h2 className="font-display text-2xl font-bold leading-tight">{article.title}</h2>

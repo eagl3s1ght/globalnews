@@ -14,11 +14,13 @@ export function NewsCard({
   silo,
   onSelect,
   onSelectSource,
+  onSelectTag,
 }: {
   article: NewsArticle;
   silo?: Silo;
   onSelect: (article: NewsArticle) => void;
   onSelectSource?: (domain: string) => void;
+  onSelectTag?: (tag: string) => void;
 }) {
   const focus = FOCUS_LABELS[article.timeFocus] || FOCUS_LABELS.now;
   const totalReactions = article.reactions.reduce((acc, r) => acc + r.count, 0);
@@ -84,15 +86,31 @@ export function NewsCard({
         {/* Tags */}
         {article.tags && article.tags.length > 0 && (
           <div className="flex flex-wrap gap-1">
-            {article.tags.slice(0, 3).map((tag) => (
-              <span
-                key={tag}
-                className="rounded px-1.5 py-0.5 text-[10px] font-medium gn-muted"
-                style={{ color: 'var(--text-muted)' }}
-              >
-                #{tag}
-              </span>
-            ))}
+            {article.tags.slice(0, 4).map((tag) =>
+              onSelectTag ? (
+                <button
+                  type="button"
+                  key={tag}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectTag(tag);
+                  }}
+                  title={`Show all #${tag} articles`}
+                  className="rounded px-1.5 py-0.5 text-[10px] font-medium gn-muted hover:underline cursor-pointer"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  #{tag}
+                </button>
+              ) : (
+                <span
+                  key={tag}
+                  className="rounded px-1.5 py-0.5 text-[10px] font-medium gn-muted"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  #{tag}
+                </span>
+              )
+            )}
           </div>
         )}
 

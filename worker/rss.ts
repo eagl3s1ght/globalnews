@@ -12,6 +12,7 @@ export interface FeedSource {
 
 export const RSS_FEEDS: FeedSource[] = [
   // Global international wires
+  { name: 'BBC News', url: 'https://feeds.bbci.co.uk/news/rss.xml', silo: 'global', defaultCategory: 'general', isInternationalWire: true },
   { name: 'BBC World', url: 'https://feeds.bbci.co.uk/news/world/rss.xml', silo: 'global', defaultCategory: 'general', isInternationalWire: true },
   { name: 'The Guardian World', url: 'https://www.theguardian.com/world/rss', silo: 'global', defaultCategory: 'general', isInternationalWire: true },
   { name: 'NPR World', url: 'https://feeds.npr.org/1004/rss.xml', silo: 'global', defaultCategory: 'general', isInternationalWire: true },
@@ -22,6 +23,8 @@ export const RSS_FEEDS: FeedSource[] = [
   // Regional & national outlets
   { name: 'NPR US News', url: 'https://feeds.npr.org/1003/rss.xml', silo: 'us', defaultCategory: 'general', isInternationalWire: false },
   { name: 'SVT Nyheter', url: 'https://www.svt.se/nyheter/rss.xml', silo: 'se', defaultCategory: 'general', isInternationalWire: false },
+  { name: 'SVT Inrikes', url: 'https://www.svt.se/nyheter/inrikes/rss.xml', silo: 'se', defaultCategory: 'general', isInternationalWire: false },
+  { name: 'SVT Utrikes', url: 'https://www.svt.se/nyheter/utrikes/rss.xml', silo: 'global', defaultCategory: 'general', isInternationalWire: true },
   { name: 'Sveriges Radio Ekot', url: 'https://api.sr.se/api/rss/program/83', silo: 'se', defaultCategory: 'general', isInternationalWire: false },
   { name: 'BBC UK', url: 'https://feeds.bbci.co.uk/news/uk/rss.xml', silo: 'uk', defaultCategory: 'general', isInternationalWire: false },
   { name: 'DW Top Stories', url: 'https://rss.dw.com/rdf/rss-en-top', silo: 'de', defaultCategory: 'general', isInternationalWire: true },
@@ -58,19 +61,27 @@ export function normalizeSourceDomain(url: string, fallbackSource = ''): string 
   }
 }
 
-function decodeHtmlEntities(input: string): string {
-  return input
-    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+export function sanitizePlainText(input: string): string {
+  // 1. Unwrap CDATA first
+  let s = input.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1');
+  // 2. Decode HTML entities BEFORE stripping tags (fixes feeds like SR Ekot that emit &lt;ul&gt;&lt;li&gt;&lt;p&gt;)
+  for (let pass = 0; pass < 2; pass++) {
+    s = s
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;|&apos;/g, "'")
+      .replace(/&nbsp;/g, ' ')
+      .replace(/&#(\d+);/g, (_, num) => String.fromCharCode(Number(num)))
+      .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+  }
+  // 3. Strip all HTML tags (and any unclosed trailing tag fragment)
+  s = s
+    .replace(/<\/?(?:p|li|br|div|h[1-6])[^>]*>/gi, ' ')
     .replace(/<[^>]+>/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;|&apos;/g, "'")
-    .replace(/&#(\d+);/g, (_, num) => String.fromCharCode(Number(num)))
-    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
-    .replace(/\s+/g, ' ')
-    .trim();
+    .replace(/<[^>]*$/g, ' ');
+  return s.replace(/\s+/g, ' ').trim();
 }
 
 function extractTag(block: string, tag: string): string {
@@ -107,6 +118,7 @@ const FOREIGN_GLOBAL_PATTERN =
   /\b(ukraine|ukrainian|ukraina|russia|russian|ryssland|putin|kremlin|gaza|israel|israeli|knesset|lebanon|lebanese|iran|iranian|syria|syrian|sudan|ethiopia|horn of africa|china|chinese|kina|beijing|taiwan|north korea|pyongyang|kim jong|argentina|maradona|peru|colombia|colombian|venezuela|mexico|canada|australia|spain|spanish|italy|italian|serbia|serbian|nigeria|nigerian|south africa|kenya|egypt|turkey|turkish|poland|polish|hungary|norway|norge|denmark|danmark|finland|uae|dubai|saudi|qatar|un security council|united nations|nato|european union)\b/gi;
 
 const INTERNATIONAL_WIRE_SOURCES = new Set([
+  'BBC News',
   'BBC World',
   'The Guardian World',
   'NPR World',
@@ -114,6 +126,7 @@ const INTERNATIONAL_WIRE_SOURCES = new Set([
   'BBC Science & Environment',
   'BBC Business',
   'The Guardian Environment',
+  'SVT Utrikes',
   'DW Top Stories',
   'France 24',
   'BBC Latin America',
@@ -192,7 +205,7 @@ const FEAR_RISK_PATTERN =
   /\b(warn\w*|crisis|crises|threat\w*|risk\w*|crash\w*|outbreak\w*|emergency|alert\w*|fear\w*|storm\w*|snowstorm|mudslide|landslide|earthquake|wildfire\w*|flood\w*|hurricane|cyclone|destructive|king\s+tides?|famine|recession|shortage\w*|collapse\w*|danger\w*|cyberattack\w*|evacuat\w*|uncertaint\w*|strain\w*|explosion\w*|deadly|killed|death\w*|trapped|nuclear|looms?|looming|brace\w*|stuck|stalls?|stalled|deadlock|slutsåld\w*|sjuk\w*|brand\w*|varnar|varning\w*|kris\w*|fara|hot\w*|död\w*|olyck\w*|oväder|brist\w*|oro\w*|osäkerhet|smitta\w*|covid|kärnvapen|inflation|konkurs\w*|varsel|arbetslös\w*|klimathot)\b/gi;
 
 const JOY_PROGRESS_PATTERN =
-  /\b(breakthrough\w*|record\s+high|cure\w*|rescued|recaptured\s+alive|celebrat\w*|milestone\w*|wins?|won|victory|victories|historic\s+deal|rebound\w*|clean\s+energy|renewable\w*|approved|green\s+light|discover\w*|meteor\s+shower|unveils?|festival|award\w*|medal\w*|champion\w*|restored|boost\w*|surges?\s+to\s+record|inga\s+hinder|framsteg|genombrott|rekord\w*|vinst\w*|seger|räddad\w*|hyllas|öppnar|satsar|investerar|prisbelönt|lyckad\w*|positiv\w*|glädje|firar)\b/gi;
+  /\b(breakthrough\w*|record\s+high|cure\w*|rescued|recaptured\s+alive|celebrat\w*|milestone\w*|wins?|won|victory|victories|historic\s+deal|rebound\w*|clean\s+energy|renewable\w*|approved|green\s+light|discover\w*|meteor\s+shower|unveils?|festival|award\w*|medal\w*|champion\w*|restored|boost\w*|surges?\s+to\s+record|inga\s+hinder|framsteg|genombrott|rekord\w*|vinst\w*|seger|räddad\w*|hyllas|öppnar|satsar|investerar|prisbelönt|lyckad\w*|positiv\w*|glädje|firar|allt\s+fler\s+väljer|intresset\s+väntas\s+öka|fortsätta\s+öka)\b/gi;
 
 const CRIME_TRIAL_GUARD =
   /\b(trial|convicted|sentenced|jailed|prison|guilty|murder|death|döms|fängelse|åtal|brott|död)\b/i;
@@ -259,7 +272,7 @@ export function classifyArticle(input: {
 
   // 4. Time focus (Now vs Next/Future vs Past/Archive)
   let timeFocus: TimeFocus = 'now';
-  if (/\b(will |forecast|2027|2028|2029|2030|plan to|plans to|roadmap|upcoming|next year|in 2027|future|predicts|projected|set to launch|expected to|ahead of|inför|nästa år|planerar)\b/i.test(lower)) {
+  if (/\b(will |forecast|2027|2028|2029|2030|plan to|plans to|roadmap|upcoming|next year|in 2027|future|predicts|projected|set to launch|expected to|ahead of|inför|nästa år|planerar|väntas\s+öka|väntas\s+fortsätta)\b/i.test(lower)) {
     timeFocus = 'future';
   } else if (/\b(anniversary|decades ago|history of|archive|looking back|retrospective|remembering|18th-century|65 years ago|årsdag|historisk tillbakablick)\b/i.test(lower)) {
     timeFocus = 'past';
@@ -329,13 +342,13 @@ export function classifyArticle(input: {
   return { emotion, timeFocus, category, silo, tags, sourceDomain };
 }
 
-function parseFeedXml(xml: string, feed: FeedSource, maxItems = 8): ParsedRssItem[] {
+function parseFeedXml(xml: string, feed: FeedSource, maxItems = 100): ParsedRssItem[] {
   const items: ParsedRssItem[] = [];
   const itemMatches = xml.match(/<(?:item|entry)[\s\S]*?<\/(?:item|entry)>/gi) || [];
 
   for (const block of itemMatches.slice(0, maxItems)) {
     const rawTitle = extractTag(block, 'title');
-    const title = decodeHtmlEntities(rawTitle);
+    const title = sanitizePlainText(rawTitle);
     if (!title || title.length < 8) continue;
 
     let link = extractTag(block, 'link');
@@ -343,7 +356,7 @@ function parseFeedXml(xml: string, feed: FeedSource, maxItems = 8): ParsedRssIte
       const atomLink = block.match(/<link[^>]+href=["']([^"']+)["']/i);
       link = atomLink ? atomLink[1] : '';
     }
-    link = decodeHtmlEntities(link).trim();
+    link = sanitizePlainText(link).trim();
     if (!link.startsWith('http')) continue;
 
     const rawDesc =
@@ -351,7 +364,7 @@ function parseFeedXml(xml: string, feed: FeedSource, maxItems = 8): ParsedRssIte
       extractTag(block, 'summary') ||
       extractTag(block, 'content:encoded') ||
       '';
-    let summary = decodeHtmlEntities(rawDesc);
+    let summary = sanitizePlainText(rawDesc);
     if (summary.length > 320) {
       summary = summary.slice(0, 317).replace(/\s+\S*$/, '') + '…';
     }
@@ -517,7 +530,7 @@ export async function syncNewsFeeds(env: Env): Promise<{
           });
           if (!res.ok) return [];
           const xml = await res.text();
-          return parseFeedXml(xml, feed, 6);
+          return parseFeedXml(xml, feed, 100);
         } finally {
           clearTimeout(timeout);
         }
@@ -537,10 +550,17 @@ export async function syncNewsFeeds(env: Env): Promise<{
       }
     }
 
-    const existingRows = await env.DB.prepare(
-      `SELECT url FROM articles ORDER BY created_at DESC LIMIT 800`
-    ).all<{ url: string }>();
-    const existingUrls = new Set((existingRows.results || []).map((r) => r.url));
+    // Deduplicate against existing URLs in D1 in chunks (no artificial 800-row ceiling)
+    const existingUrls = new Set<string>();
+    const allUrls = allItems.map((i) => i.url);
+    for (let i = 0; i < allUrls.length; i += 80) {
+      const chunk = allUrls.slice(i, i + 80);
+      const placeholders = chunk.map(() => '?').join(',');
+      const res = await env.DB.prepare(`SELECT url FROM articles WHERE url IN (${placeholders})`)
+        .bind(...chunk)
+        .all<{ url: string }>();
+      for (const r of res.results || []) existingUrls.add(r.url);
+    }
     let newItems = allItems.filter((item) => !existingUrls.has(item.url));
 
     if (env.GEMINI_API_KEY && newItems.length > 0) {
@@ -550,15 +570,17 @@ export async function syncNewsFeeds(env: Env): Promise<{
     let inserted = 0;
     let aiEnriched = 0;
 
+    // Batch inserts for fast 100% feed ingestion
+    const insertStmts: D1PreparedStatement[] = [];
     for (const item of newItems) {
       const id = crypto.randomUUID();
       const hotness = Math.round(55 + Math.random() * 40);
-      const res = await env.DB.prepare(
-        `INSERT OR IGNORE INTO articles
-         (id, title, summary, emotion, category, source, source_domain, tags_json, url, image_url, published_at, time_focus, source_type, silo, hotness, ai_enriched)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'mainstream', ?, ?, ?)`
-      )
-        .bind(
+      insertStmts.push(
+        env.DB.prepare(
+          `INSERT OR IGNORE INTO articles
+           (id, title, summary, emotion, category, source, source_domain, tags_json, url, image_url, published_at, time_focus, source_type, silo, hotness, ai_enriched)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'mainstream', ?, ?, ?)`
+        ).bind(
           id,
           item.title,
           item.summary,
@@ -575,11 +597,14 @@ export async function syncNewsFeeds(env: Env): Promise<{
           hotness,
           item.aiEnriched ? 1 : 0
         )
-        .run();
+      );
+      if (item.aiEnriched) aiEnriched++;
+    }
 
-      if ((res.meta?.changes ?? 0) > 0) {
-        inserted++;
-        if (item.aiEnriched) aiEnriched++;
+    for (let i = 0; i < insertStmts.length; i += 80) {
+      const batchRes = await env.DB.batch(insertStmts.slice(i, i + 80));
+      for (const r of batchRes) {
+        if ((r.meta?.changes ?? 0) > 0) inserted++;
       }
     }
 
@@ -633,9 +658,11 @@ export async function reclassifyAllArticles(env: Env): Promise<{
 
   for (const row of list) {
     const feed = feedBySource.get(row.source);
+    const cleanTitle = sanitizePlainText(row.title);
+    const cleanSummary = sanitizePlainText(row.summary);
     const classified = classifyArticle({
-      title: row.title,
-      summary: row.summary,
+      title: cleanTitle,
+      summary: cleanSummary,
       url: row.url,
       source: row.source,
       feedSilo: feed?.silo || row.silo,
@@ -643,6 +670,8 @@ export async function reclassifyAllArticles(env: Env): Promise<{
     });
     const nextTagsJson = JSON.stringify(classified.tags);
     if (
+      cleanTitle !== row.title ||
+      cleanSummary !== row.summary ||
       classified.silo !== row.silo ||
       classified.emotion !== row.emotion ||
       classified.category !== row.category ||
@@ -653,9 +682,11 @@ export async function reclassifyAllArticles(env: Env): Promise<{
       statements.push(
         env.DB.prepare(
           `UPDATE articles
-           SET silo = ?, emotion = ?, category = ?, time_focus = ?, source_domain = ?, tags_json = ?
+           SET title = ?, summary = ?, silo = ?, emotion = ?, category = ?, time_focus = ?, source_domain = ?, tags_json = ?
            WHERE id = ?`
         ).bind(
+          cleanTitle,
+          cleanSummary,
           classified.silo,
           classified.emotion,
           classified.category,
